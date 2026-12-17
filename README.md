@@ -102,3 +102,7 @@ docs/        Project documentation
 ## Status
 
 AlgoVerse was shortlisted in the Seva First Innovation Challenge. It is an active academic project and is not a production service.
+
+## Team
+
+Built by a team of four. Uday Mahajan designed the backend architecture and built most of the core platform, including authentication, code execution, the visualisation engine, courses, quizzes, analytics and AI hints.
