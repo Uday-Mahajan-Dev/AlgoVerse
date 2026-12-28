@@ -39,7 +39,7 @@ class CourseService:
                     selectinload(Course.modules).selectinload(CourseModule.lessons),
                     selectinload(Course.enrollments),
                 )
-                .order_by(Course.created_at.asc())
+                .order_by(Course.display_order.asc(), Course.created_at.asc())
             )
             .scalars()
             .all()
@@ -61,17 +61,23 @@ class CourseService:
         result: list[CourseListResponse] = []
         for course in courses:
             total_lessons = sum(len(module.lessons) for module in course.modules)
+            levels = set(m.level for m in course.modules) if course.modules else {1}
             result.append(
                 CourseListResponse(
                     id=course.id,
                     title=course.title,
                     slug=course.slug,
                     description=course.description,
-                    thumbnail_url=course.thumbnail_url,
+                    summary=course.summary,
                     difficulty=course.difficulty,
+                    difficulty_range=course.difficulty_range,
                     topic_category=course.topic_category,
+                    thumbnail_url=course.thumbnail_url,
+                    display_order=course.display_order or 0,
+                    icon=course.icon,
                     module_count=len(course.modules),
                     total_lessons=total_lessons,
+                    level_count=len(levels),
                     enrollment_count=len(course.enrollments),
                     is_enrolled=course.id in user_enrolled_course_ids,
                 )
@@ -191,6 +197,7 @@ class CourseService:
                         order_index=lesson.order_index,
                         estimated_minutes=lesson.estimated_minutes,
                         is_completed=is_completed,
+                        recommended_prerequisites=lesson.recommended_prerequisites or [],
                     )
                 )
 
@@ -199,6 +206,9 @@ class CourseService:
                     id=module.id,
                     title=module.title,
                     order_index=module.order_index,
+                    level=module.level if hasattr(module, "level") and module.level is not None else 1,
+                    level_title=module.level_title if hasattr(module, "level_title") else None,
+                    recommended_prerequisites=module.recommended_prerequisites if hasattr(module, "recommended_prerequisites") and module.recommended_prerequisites else [],
                     lessons=lesson_responses,
                 )
             )
@@ -209,17 +219,24 @@ class CourseService:
             else 0.0
         )
 
+        distinct_levels = set(m.level for m in module_responses) if module_responses else {1}
+
         return CourseDetailResponse(
             id=course.id,
             title=course.title,
             slug=course.slug,
             description=course.description,
-            thumbnail_url=course.thumbnail_url,
+            summary=course.summary,
             difficulty=course.difficulty,
+            difficulty_range=course.difficulty_range,
             topic_category=course.topic_category,
+            thumbnail_url=course.thumbnail_url,
+            display_order=course.display_order or 0,
+            icon=course.icon,
             is_published=course.is_published,
             module_count=len(course.modules),
             total_lessons=total_lessons_count,
+            level_count=len(distinct_levels),
             completed_lessons=completed_lessons_count,
             completion_percentage=completion_percentage,
             enrollment_count=len(course.enrollments),

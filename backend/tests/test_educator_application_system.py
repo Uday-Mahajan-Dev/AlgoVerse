@@ -1,5 +1,8 @@
+import tests
+from tests import cleanup_test_user
 import unittest
 from datetime import date, timedelta
+from unittest.mock import patch
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -11,6 +14,17 @@ from app.models.educator_application import EducatorApplication
 from app.models.role import Role
 from app.models.teacher_profile import TeacherProfile
 from app.models.user import User
+from app.services.supabase_storage_service import SupabaseStorageService
+
+
+VALID_JPEG = (
+    b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00"
+    b"\xFF\xDB\x00C\x00\x08\x06\x06\x07\x06\x05\x08\x07\x07\x07\t\t\x08"
+    b"\n\x0c\x14\r\x0c\x0b\x0b\x0c\x19\x12\x13\x0f\x14\x1d\x1a\x1f\x1e"
+    b"\x1d\x1a\x1c\x1c $.' \",#\x1c\x1c(7),01444\x1f'9=82<.342"
+    b"\xFF\xC0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xFF\xDA\x00"
+    b"\x08\x01\x01\x00\x00?\x00\xbf\x00\xFF\xD9"
+)
 
 
 class TestEducatorApplicationSystem(unittest.TestCase):
@@ -42,6 +56,19 @@ class TestEducatorApplicationSystem(unittest.TestCase):
     def tearDownClass(cls):
         cls.db.close()
 
+    def setUp(self):
+        self.created_user_ids = []
+        self.storage_patch = patch.object(SupabaseStorageService, "upload_file", return_value=True)
+        self.storage_del_patch = patch.object(SupabaseStorageService, "delete_file", return_value=True)
+        self.storage_patch.start()
+        self.storage_del_patch.start()
+
+    def tearDown(self):
+        self.storage_patch.stop()
+        self.storage_del_patch.stop()
+        for uid in getattr(self, "created_user_ids", []):
+            cleanup_test_user(self.db, uid)
+
     def _create_user(self, role_name: str, prefix: str, dob: date | None = None) -> tuple[User, str]:
         role = self.student_role if role_name == "STUDENT" else (self.admin_role if role_name == "ADMIN" else self.teacher_role)
         suffix = uuid4().hex[:6]
@@ -58,8 +85,14 @@ class TestEducatorApplicationSystem(unittest.TestCase):
         self.db.add(user)
         self.db.commit()
         self.db.refresh(user)
+        self.created_user_ids.append(user.id)
         token = create_access_token(subject=str(user.id))
         return user, token
+
+    def _submit_app(self, headers: dict, payload: dict):
+        data = {**payload, "consent": "true"}
+        files = {"file": ("id.jpg", VALID_JPEG, "image/jpeg")}
+        return self.client.post("/api/v1/educator-applications", data=data, files=files, headers=headers)
 
     def test_application_lifecycle_pending_and_student_role(self):
         """Application creates PENDING; role stays STUDENT; no class code active."""
@@ -76,7 +109,7 @@ class TestEducatorApplicationSystem(unittest.TestCase):
             "subject_expertise": "Algorithms",
             "bio": "Experienced educator",
         }
-        resp = self.client.post("/api/v1/educator-applications", json=payload, headers=headers)
+        resp = self._submit_app(headers=headers, payload=payload)
         self.assertEqual(resp.status_code, 201, resp.text)
         data = resp.json()
         self.assertEqual(data["status"], "PENDING")
@@ -118,7 +151,7 @@ class TestEducatorApplicationSystem(unittest.TestCase):
 
         # Age 24 requesting ASSISTANT -> OK (201)
         payload["requested_role"] = "ASSISTANT"
-        resp_asst = self.client.post("/api/v1/educator-applications", json=payload, headers=headers)
+        resp_asst = self._submit_app(headers=headers, payload=payload)
         self.assertEqual(resp_asst.status_code, 201)
         self.assertEqual(resp_asst.json()["status"], "PENDING")
 
@@ -174,11 +207,11 @@ class TestEducatorApplicationSystem(unittest.TestCase):
             "designation": "Assistant Professor",
             "subject_expertise": "Operating Systems",
         }
-        first = self.client.post("/api/v1/educator-applications", json=payload, headers=headers)
+        first = self._submit_app(headers=headers, payload=payload)
         self.assertEqual(first.status_code, 201)
 
         # Second pending application -> 409
-        second = self.client.post("/api/v1/educator-applications", json=payload, headers=headers)
+        second = self._submit_app(headers=headers, payload=payload)
         self.assertEqual(second.status_code, 409)
 
     def test_admin_approve_and_reject_flow(self):
@@ -189,16 +222,15 @@ class TestEducatorApplicationSystem(unittest.TestCase):
         admin_user, admin_token = self._create_user("ADMIN", "admin_reviewer")
 
         # 1. Submit application
-        res = self.client.post(
-            "/api/v1/educator-applications",
-            json={
+        res = self._submit_app(
+            headers={"Authorization": f"Bearer {student_token}"},
+            payload={
                 "requested_role": "PROFESSOR",
                 "date_of_birth": dob_32.isoformat(),
                 "institution_name": "Oxford",
                 "designation": "Reader",
                 "subject_expertise": "Theory of Computation",
             },
-            headers={"Authorization": f"Bearer {student_token}"},
         )
         self.assertEqual(res.status_code, 201)
         app_id = res.json()["id"]
@@ -221,16 +253,15 @@ class TestEducatorApplicationSystem(unittest.TestCase):
 
         # 3. Test Reject flow with a separate user
         user_rej, token_rej = self._create_user("STUDENT", "student_rej", dob=dob_32)
-        res_rej_submit = self.client.post(
-            "/api/v1/educator-applications",
-            json={
+        res_rej_submit = self._submit_app(
+            headers={"Authorization": f"Bearer {token_rej}"},
+            payload={
                 "requested_role": "PROFESSOR",
                 "date_of_birth": dob_32.isoformat(),
                 "institution_name": "Cambridge",
                 "designation": "Lecturer",
                 "subject_expertise": "Databases",
             },
-            headers={"Authorization": f"Bearer {token_rej}"},
         )
         self.assertEqual(res_rej_submit.status_code, 201)
         rej_app_id = res_rej_submit.json()["id"]
@@ -250,16 +281,15 @@ class TestEducatorApplicationSystem(unittest.TestCase):
         self.assertEqual(user_rej.role.name, "STUDENT")
 
         # User can reapply after rejection
-        reapply_res = self.client.post(
-            "/api/v1/educator-applications",
-            json={
+        reapply_res = self._submit_app(
+            headers={"Authorization": f"Bearer {token_rej}"},
+            payload={
                 "requested_role": "PROFESSOR",
                 "date_of_birth": dob_32.isoformat(),
                 "institution_name": "Cambridge University",
                 "designation": "Senior Lecturer",
                 "subject_expertise": "Distributed Databases",
             },
-            headers={"Authorization": f"Bearer {token_rej}"},
         )
         self.assertEqual(reapply_res.status_code, 201)
         self.assertEqual(reapply_res.json()["status"], "PENDING")
@@ -272,16 +302,15 @@ class TestEducatorApplicationSystem(unittest.TestCase):
         headers = {"Authorization": f"Bearer {token}"}
 
         # Apply as educator
-        res = self.client.post(
-            "/api/v1/educator-applications",
-            json={
+        res = self._submit_app(
+            headers=headers,
+            payload={
                 "requested_role": "PROFESSOR",
                 "date_of_birth": dob_27.isoformat(),
                 "institution_name": "Princeton",
                 "designation": "Assistant Professor",
                 "subject_expertise": "Cryptography",
             },
-            headers=headers,
         )
         self.assertEqual(res.status_code, 201)
 

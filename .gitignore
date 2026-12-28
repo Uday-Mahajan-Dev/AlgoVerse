@@ -82,3 +82,14 @@ Thumbs.db
 backend/firebase-service-account.json
 
 backend/.env.example
+backend/judge0.conf
+
+########################################
+# Secrets and local environment
+########################################
+.env
+.env.*
+!.env.example
+firebase-service-account.json
+**/firebase-service-account.json
+*-service-account.json

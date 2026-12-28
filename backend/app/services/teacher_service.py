@@ -201,6 +201,9 @@ class TeacherService:
         date_of_birth: date,
         supervisor_email: str | None = None,
         bio: str | None = None,
+        consent: bool = True,
+        document_type: str = "AADHAAR_MASKED",
+        raw_files: list[tuple[bytes, str]] | None = None,
     ) -> EducatorRegistrationResponse:
         user = db.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
         if not user:
@@ -223,21 +226,21 @@ class TeacherService:
         is_ta = "assistant" in clean_desig.lower()
         requested_role = "ASSISTANT" if is_ta else "PROFESSOR"
 
-        from app.schemas.educator_application import EducatorApplicationCreate
         from app.services.educator_application_service import EducatorApplicationService
 
-        app_res = EducatorApplicationService.create_application(
+        app_res = EducatorApplicationService.create_application_with_documents(
             db=db,
             user_id=user_id,
-            data=EducatorApplicationCreate(
-                requested_role=requested_role,
-                date_of_birth=date_of_birth,
-                institution_name=institution_name,
-                designation=clean_desig,
-                subject_expertise=subject_expertise,
-                bio=bio,
-                supervisor_email=supervisor_email,
-            ),
+            requested_role=requested_role,
+            date_of_birth=date_of_birth,
+            institution_name=institution_name,
+            designation=clean_desig,
+            subject_expertise=subject_expertise,
+            bio=bio,
+            supervisor_email=supervisor_email,
+            consent=consent,
+            document_type=document_type,
+            raw_files=raw_files,
         )
 
         return EducatorRegistrationResponse(
@@ -408,6 +411,12 @@ class TeacherService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You cannot join your own class.",
+            )
+
+        if getattr(profile, "status", None) == "REMOVED" or not getattr(profile, "is_class_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This classroom is no longer active.",
             )
 
         teacher = db.scalar(

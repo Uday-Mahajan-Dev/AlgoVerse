@@ -11,9 +11,13 @@ from sqlalchemy.orm import Session
 from app.models.assignment import Assignment
 from app.models.custom_problem import CustomProblem
 from app.models.custom_problem_completion import CustomProblemCompletion
+from app.models.institution import Institution
+from app.models.institution_member import InstitutionMember
 from app.models.student_teacher import StudentTeacher
 from app.models.submission import Submission
 from app.models.teacher_profile import TeacherProfile
+from app.models.team import Team
+from app.models.team_member import TeamMember
 from app.models.user import User
 from app.schemas.custom_problem import (
     CustomProblemCreate,
@@ -25,6 +29,7 @@ from app.schemas.custom_problem import (
 )
 from app.services.ai_tutor_service import AITutorService
 from app.services.badge_service import BadgeService
+from app.services.content_visibility_service import ContentVisibilityService
 from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
@@ -201,14 +206,33 @@ class CustomProblemService:
             if not cpp_code:
                 cpp_code = generated["starter_code_cpp"]
 
+        # Normalize visibility
+        raw_vis = (data.visibility or "CLASSROOM").upper()
+        if raw_vis == "CLASS_ONLY":
+            raw_vis = "CLASSROOM"
+        if raw_vis not in ("CLASSROOM", "INSTITUTION", "PUBLIC"):
+            raw_vis = "CLASSROOM"
+
         # Check teacher verification if publishing directly
-        if (data.visibility or "").upper() in ("CLASS_ONLY", "PUBLIC"):
+        if raw_vis in ("CLASSROOM", "INSTITUTION", "PUBLIC"):
             profile = db.scalar(select(TeacherProfile).where(TeacherProfile.user_id == teacher_id))
             if not profile or not profile.is_verified:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Faculty account requires administrator verification before publishing problems to students.",
                 )
+
+        # Resolve institution_id
+        resolved_inst_id = data.institution_id
+        if not resolved_inst_id:
+            fac_mem = db.scalar(
+                select(InstitutionMember.institution_id).where(
+                    InstitutionMember.user_id == teacher_id,
+                    InstitutionMember.verification.in_(["EMAIL_VERIFIED", "ADMIN_VERIFIED"]),
+                )
+            )
+            if fac_mem:
+                resolved_inst_id = fac_mem
 
         problem = CustomProblem(
             teacher_id=teacher_id,
@@ -219,7 +243,9 @@ class CustomProblemService:
             starter_code_java=java_code,
             starter_code_cpp=cpp_code,
             test_cases=test_cases_dicts,
-            visibility=data.visibility.upper(),
+            visibility=raw_vis,
+            institution_id=resolved_inst_id,
+            is_hidden=False,
         )
         db.add(problem)
         db.commit()
@@ -235,25 +261,54 @@ class CustomProblemService:
         teacher = db.scalar(select(User).where(User.id == teacher_id))
         teacher_name = (f"{teacher.first_name or ''} {teacher.last_name or ''}".strip() or teacher.username) if teacher else "Educator"
 
-        # Send notifications to linked classroom students if class-only
-        try:
-            student_links = db.scalars(select(StudentTeacher).where(StudentTeacher.teacher_id == teacher_id)).all()
-            student_ids = [sl.student_id for sl in student_links]
-            if student_ids:
-                NotificationService.create_notifications_bulk(
-                    db=db,
-                    user_ids=student_ids,
-                    title="New Mentor Challenge",
-                    message=f"{teacher_name} posted a challenge: {problem.title}!",
-                    type="HOMEWORK",
-                )
-        except Exception as e:
-            logger.warning(f"Error sending custom problem notifications: {e}")
+        # Send notifications to linked classroom students if classroom visibility
+        if problem.visibility in ("CLASSROOM", "CLASS_ONLY"):
+            try:
+                student_links = db.scalars(select(StudentTeacher).where(StudentTeacher.teacher_id == teacher_id)).all()
+                student_ids = [sl.student_id for sl in student_links]
+                if student_ids:
+                    NotificationService.create_notifications_bulk(
+                        db=db,
+                        user_ids=student_ids,
+                        title="New Mentor Challenge",
+                        message=f"{teacher_name} posted a challenge: {problem.title}!",
+                        type="HOMEWORK",
+                    )
+            except Exception as e:
+                logger.warning(f"Error sending custom problem notifications: {e}")
+
+        # Notify teams if requested
+        if data.notify_team_ids:
+            for team_id in data.notify_team_ids:
+                team = db.scalar(select(Team).where(Team.id == team_id, Team.teacher_id == teacher_id))
+                if team:
+                    team_stu_ids = db.scalars(
+                        select(TeamMember.student_id).where(
+                            TeamMember.team_id == team.id,
+                            TeamMember.status == "ACTIVE",
+                        )
+                    ).all()
+                    if team_stu_ids:
+                        NotificationService.create_notifications_bulk(
+                            db=db,
+                            user_ids=list(team_stu_ids),
+                            title=f"[{team.name}] New Problem Challenge",
+                            message=f"{teacher_name} posted a problem challenge: {problem.title}!",
+                            type="HOMEWORK",
+                        )
+
+        inst_name = None
+        if problem.institution_id:
+            inst_obj = db.scalar(select(Institution).where(Institution.id == problem.institution_id))
+            if inst_obj:
+                inst_name = inst_obj.name
 
         return CustomProblemResponse(
             id=problem.id,
             teacher_id=problem.teacher_id,
             teacher_name=teacher_name,
+            institution_id=problem.institution_id,
+            institution_name=inst_name,
             title=problem.title,
             description=problem.description,
             starter_code=problem.starter_code or problem.starter_code_python or "",
@@ -274,7 +329,10 @@ class CustomProblemService:
     ) -> list[CustomProblemResponse]:
         problems = db.scalars(
             select(CustomProblem)
-            .where(CustomProblem.teacher_id == teacher_id)
+            .where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.is_published.is_(True),
+            )
             .order_by(CustomProblem.created_at.desc())
         ).all()
 
@@ -299,6 +357,7 @@ class CustomProblemService:
                     id=p.id,
                     teacher_id=p.teacher_id,
                     teacher_name=teacher_name,
+                    institution_id=p.institution_id,
                     title=p.title,
                     description=p.description,
                     starter_code=p.starter_code or p.starter_code_python or "",
@@ -330,7 +389,10 @@ class CustomProblemService:
 
         problems = db.scalars(
             select(CustomProblem)
-            .where(CustomProblem.teacher_id.in_(teacher_ids))
+            .where(
+                CustomProblem.teacher_id.in_(teacher_ids),
+                CustomProblem.is_published.is_(True),
+            )
             .order_by(CustomProblem.created_at.desc())
         ).all()
 
@@ -388,6 +450,7 @@ class CustomProblemService:
                     id=p.id,
                     teacher_id=p.teacher_id,
                     teacher_name=teacher_name,
+                    institution_id=p.institution_id,
                     title=p.title,
                     description=p.description,
                     starter_code=p.starter_code or p.starter_code_python or "",
@@ -415,7 +478,10 @@ class CustomProblemService:
         """Fetch custom problems for a public mentor profile."""
         problems = db.scalars(
             select(CustomProblem)
-            .where(CustomProblem.teacher_id == teacher_id)
+            .where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.is_published.is_(True),
+            )
             .order_by(CustomProblem.created_at.desc())
         ).all()
 
@@ -429,6 +495,7 @@ class CustomProblemService:
                     id=p.id,
                     teacher_id=p.teacher_id,
                     teacher_name=teacher_name,
+                    institution_id=p.institution_id,
                     title=p.title,
                     description=p.description,
                     starter_code=p.starter_code or p.starter_code_python or "",
@@ -457,19 +524,16 @@ class CustomProblemService:
                 detail="Custom problem not found",
             )
 
-        # Check access if CLASS_ONLY
-        if problem.visibility == "CLASS_ONLY" and problem.teacher_id != user_id:
-            st = db.scalar(
-                select(StudentTeacher).where(
-                    StudentTeacher.student_id == user_id,
-                    StudentTeacher.teacher_id == problem.teacher_id,
-                )
-            )
-            if not st:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This problem is restricted to classroom students of the creator.",
-                )
+        # Enforce content visibility access
+        ContentVisibilityService.check_access(
+            db=db,
+            user_id=user_id,
+            author_id=problem.teacher_id,
+            visibility=problem.visibility,
+            institution_id=problem.institution_id,
+            is_hidden=problem.is_hidden,
+            content_type="problem",
+        )
 
         teacher = db.scalar(select(User).where(User.id == problem.teacher_id))
         teacher_name = (f"{teacher.first_name or ''} {teacher.last_name or ''}".strip() or teacher.username) if teacher else "Educator"
@@ -477,10 +541,18 @@ class CustomProblemService:
         is_owner = (problem.teacher_id == user_id)
         test_cases_to_return = problem.test_cases if is_owner else CustomProblemService.mask_test_cases_for_student(problem.test_cases or [])
 
+        inst_name = None
+        if problem.institution_id:
+            inst_obj = db.scalar(select(Institution).where(Institution.id == problem.institution_id))
+            if inst_obj:
+                inst_name = inst_obj.name
+
         return CustomProblemResponse(
             id=problem.id,
             teacher_id=problem.teacher_id,
             teacher_name=teacher_name,
+            institution_id=problem.institution_id,
+            institution_name=inst_name,
             title=problem.title,
             description=problem.description,
             starter_code=problem.starter_code or problem.starter_code_python or "",
@@ -523,7 +595,9 @@ class CustomProblemService:
             problem.starter_code_cpp = data.starter_code_cpp
         if data.visibility is not None:
             new_vis = data.visibility.upper()
-            if new_vis in ("CLASS_ONLY", "PUBLIC") and problem.visibility != new_vis:
+            if new_vis == "CLASS_ONLY":
+                new_vis = "CLASSROOM"
+            if new_vis in ("CLASSROOM", "INSTITUTION", "PUBLIC") and problem.visibility != new_vis:
                 profile = db.scalar(select(TeacherProfile).where(TeacherProfile.user_id == teacher_id))
                 if not profile or not profile.is_verified:
                     raise HTTPException(
@@ -531,8 +605,32 @@ class CustomProblemService:
                         detail="Faculty account requires administrator verification before publishing problems to students.",
                     )
             problem.visibility = new_vis
+        if data.institution_id is not None:
+            problem.institution_id = data.institution_id
         if data.test_cases is not None:
             problem.test_cases = [tc.model_dump() for tc in data.test_cases]
+
+        # Notify teams if requested
+        if data.notify_team_ids:
+            teacher_user = db.scalar(select(User).where(User.id == teacher_id))
+            t_name = (f"{teacher_user.first_name or ''} {teacher_user.last_name or ''}".strip() or teacher_user.username) if teacher_user else "Educator"
+            for team_id in data.notify_team_ids:
+                team = db.scalar(select(Team).where(Team.id == team_id, Team.teacher_id == teacher_id))
+                if team:
+                    team_stu_ids = db.scalars(
+                        select(TeamMember.student_id).where(
+                            TeamMember.team_id == team.id,
+                            TeamMember.status == "ACTIVE",
+                        )
+                    ).all()
+                    if team_stu_ids:
+                        NotificationService.create_notifications_bulk(
+                            db=db,
+                            user_ids=list(team_stu_ids),
+                            title=f"[{team.name}] Problem Updated",
+                            message=f"{t_name} updated problem: {problem.title}!",
+                            type="HOMEWORK",
+                        )
 
         db.commit()
         db.refresh(problem)

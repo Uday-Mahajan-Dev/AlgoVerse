@@ -46,6 +46,20 @@ class EducatorApplication(BaseModel):
         nullable=False,
     )
 
+    institution_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("institutions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     designation: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
@@ -72,9 +86,14 @@ class EducatorApplication(BaseModel):
         default="PENDING",
         server_default="PENDING",
         index=True,
-    )  # PENDING | APPROVED | REJECTED | CANCELLED
+    )  # PENDING | NEEDS_INFO | APPROVED | REJECTED | CANCELLED
 
     admin_note: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    admin_feedback: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
@@ -90,6 +109,16 @@ class EducatorApplication(BaseModel):
         nullable=True,
     )
 
+    consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    documents_purge_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     user = relationship(
         "User",
         foreign_keys=[user_id],
@@ -101,11 +130,28 @@ class EducatorApplication(BaseModel):
         foreign_keys=[reviewed_by],
     )
 
+    institution = relationship(
+        "Institution",
+        foreign_keys=[institution_id],
+    )
+
+    department = relationship(
+        "Department",
+        foreign_keys=[department_id],
+    )
+
+    documents = relationship(
+        "EducatorApplicationDocument",
+        back_populates="application",
+        cascade="all, delete-orphan",
+        order_by="EducatorApplicationDocument.uploaded_at",
+    )
+
     __table_args__ = (
         Index(
             "uq_educator_app_user_pending",
             "user_id",
             unique=True,
-            postgresql_where=text("status = 'PENDING'"),
+            postgresql_where=text("status IN ('PENDING', 'NEEDS_INFO')"),
         ),
     )

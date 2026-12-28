@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import ForeignKey, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -48,6 +48,13 @@ class Lesson(BaseModel):
     estimated_minutes: Mapped[int] = mapped_column(
         Integer,
         default=10,
+        nullable=False,
+    )
+
+    recommended_prerequisites: Mapped[list] = mapped_column(
+        JSONB,
+        default=list,
+        server_default=text("'[]'::jsonb"),
         nullable=False,
     )
 

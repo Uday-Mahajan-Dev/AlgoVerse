@@ -5,6 +5,13 @@ import os
 import sys
 import zipfile
 import requests
+from pathlib import Path
+
+# Load backend/.env if present
+env_path = Path(__file__).resolve().parent.parent / ".env"
+if env_path.exists():
+    from dotenv import load_dotenv
+    load_dotenv(env_path)
 
 # Ensure app imports work if needed
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -32,11 +39,14 @@ EXPECTED_OUTPUT = "42"
 
 def build_java_zip(class_name: str, java_code: str) -> str:
     """Build in-memory zip for language 89 containing <ClassName>.java, compile, and run scripts."""
-    compile_script = f"#!/bin/bash\njavac -encoding UTF-8 {class_name}.java\n"
+    compile_script = (
+        f"#!/bin/bash\n"
+        f"javac -J-XX:CompressedClassSpaceSize=64m -J-XX:MaxMetaspaceSize=128m -J-XX:+UseSerialGC -J-Xmx128m -encoding UTF-8 {class_name}.java\n"
+    )
     run_script = (
         f"#!/bin/bash\n"
         f"java -XX:+UseSerialGC -XX:-UseCompressedClassPointers "
-        f"-XX:MaxMetaspaceSize=128m -Xss64m -Xmx256m -Xshare:off {class_name}\n"
+        f"-XX:MaxMetaspaceSize=64m -Xss1m -Xmx128m -Xshare:off {class_name}\n"
     )
 
     buf = io.BytesIO()
@@ -102,7 +112,7 @@ def probe():
         "language_id": 62,
         "stdin": STDIN_DATA,
         "cpu_time_limit": 5.0,
-        "memory_limit": 512000,
+        "memory_limit": 768000,
         "enable_per_process_and_thread_time_limit": True,
         "enable_per_process_and_thread_memory_limit": True,
     }
@@ -133,7 +143,7 @@ def probe():
         "additional_files": zip_b64,
         "stdin": STDIN_DATA,
         "cpu_time_limit": 5.0,
-        "memory_limit": 512000,
+        "memory_limit": 768000,
         "enable_per_process_and_thread_time_limit": True,
         "enable_per_process_and_thread_memory_limit": True,
     }

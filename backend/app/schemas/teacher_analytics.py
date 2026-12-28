@@ -93,3 +93,26 @@ class AssignmentResponse(BaseModel):
     completed_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublicReachProblemItem(BaseModel):
+    id: UUID
+    title: str
+    total_attempts: int
+    total_solves: int
+    unique_learners: int
+
+
+class PublicReachQuizItem(BaseModel):
+    id: UUID
+    title: str
+    total_attempts: int
+    unique_learners: int
+
+
+class PublicReachResponse(BaseModel):
+    total_attempts: int
+    total_solves: int
+    unique_learners: int
+    problems: list[PublicReachProblemItem] = Field(default_factory=list)
+    quizzes: list[PublicReachQuizItem] = Field(default_factory=list)

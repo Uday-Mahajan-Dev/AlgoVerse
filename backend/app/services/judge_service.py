@@ -22,6 +22,7 @@ from app.schemas.problem import (
     TrialResultResponse,
 )
 from app.services.code_execution.executor_factory import get_executor
+from app.services.content_visibility_service import ContentVisibilityService
 from app.services.course_service import CourseService
 
 
@@ -102,6 +103,7 @@ class JudgeService:
         problem_id: UUID,
         code: str,
         language: str,
+        user_id: UUID | None = None,
     ) -> TrialResultResponse:
         """Run solution trial against public test cases concurrently (No DB record created)."""
         problem = (
@@ -122,6 +124,17 @@ class JudgeService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Custom problem not found" if not problem else f"Problem with ID '{problem_id}' not found.",
+            )
+
+        if custom_problem and user_id:
+            ContentVisibilityService.check_access(
+                db=db,
+                user_id=user_id,
+                author_id=custom_problem.teacher_id,
+                visibility=custom_problem.visibility,
+                institution_id=custom_problem.institution_id,
+                is_hidden=custom_problem.is_hidden,
+                content_type="problem",
             )
 
         public_tcs = []
@@ -308,6 +321,17 @@ class JudgeService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Custom problem not found" if not problem else f"Problem with ID '{problem_id}' not found.",
+            )
+
+        if custom_problem:
+            ContentVisibilityService.check_access(
+                db=db,
+                user_id=student_id,
+                author_id=custom_problem.teacher_id,
+                visibility=custom_problem.visibility,
+                institution_id=custom_problem.institution_id,
+                is_hidden=custom_problem.is_hidden,
+                content_type="problem",
             )
 
         all_tcs = []

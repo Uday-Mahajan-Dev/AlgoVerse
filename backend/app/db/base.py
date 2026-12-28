@@ -21,3 +21,16 @@ from app.models.mentorship_request import MentorshipRequest
 from app.models.lesson_feedback import LessonFeedback
 from app.models.problem_feedback import ProblemFeedback
 from app.models.professor_rating import ProfessorRating
+from app.models.teacher_profile import TeacherProfile
+from app.models.ta_approval_request import TAApprovalRequest
+from app.models.badge import Badge
+from app.models.user_badge import UserBadge
+from app.models.custom_problem import CustomProblem
+from app.models.quiz import Quiz
+from app.models.quiz_question import QuizQuestion
+from app.models.quiz_attempt import QuizAttempt
+from app.models.notification import Notification
+from app.models.educator_application import EducatorApplication
+from app.models.educator_application_document import EducatorApplicationDocument
+from app.models.custom_problem_completion import CustomProblemCompletion
+from app.models.admin_audit_log import AdminAuditLog

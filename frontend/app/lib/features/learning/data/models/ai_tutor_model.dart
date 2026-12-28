@@ -23,6 +23,7 @@ class AIHintModel extends AIHintEntity {
     required super.hintText,
     required super.hintLevel,
     required super.hintsRemaining,
+    super.source = 'ai',
   });
 
   factory AIHintModel.fromJson(Map<String, dynamic> json) {
@@ -30,6 +31,7 @@ class AIHintModel extends AIHintEntity {
       hintText: json['hint_text'] as String? ?? '',
       hintLevel: json['hint_level'] as int? ?? 1,
       hintsRemaining: json['hints_remaining'] as int? ?? 10,
+      source: json['source'] as String? ?? 'ai',
     );
   }
 }

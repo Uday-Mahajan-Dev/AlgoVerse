@@ -16,11 +16,13 @@ class AIHintEntity {
   final String hintText;
   final int hintLevel;
   final int hintsRemaining;
+  final String source;
 
   const AIHintEntity({
     required this.hintText,
     required this.hintLevel,
     required this.hintsRemaining,
+    this.source = 'ai',
   });
 }
 

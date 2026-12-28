@@ -17,6 +17,11 @@ from app.api.v1.students.router import router as students_router
 from app.api.v1.teachers.router import router as teachers_router
 from app.api.v1.users.router import router as users_router
 from app.api.v1.educator_applications.router import router as educator_applications_router
+from app.api.v1.institutions.router import router as institutions_router
+from app.api.v1.teams.router import router as teams_router
+from app.api.v1.universities.router import router as universities_router
+from app.api.v1.explore.router import router as explore_router
+from app.api.v1.reports.router import router as reports_router
 
 api_router = APIRouter()
 
@@ -38,4 +43,9 @@ api_router.include_router(courses_router, prefix="/courses")
 api_router.include_router(problems_router, prefix="/problems")
 api_router.include_router(ai_router, prefix="/ai")
 api_router.include_router(admin_router, prefix="/admin")
+api_router.include_router(teams_router, prefix="/teams", tags=["teams"])
+api_router.include_router(institutions_router, prefix="/institutions", tags=["institutions"])
+api_router.include_router(universities_router, prefix="/universities", tags=["universities"])
+api_router.include_router(explore_router, prefix="/explore", tags=["explore"])
+api_router.include_router(reports_router, prefix="/reports", tags=["reports"])
 api_router.include_router(lesson_router)

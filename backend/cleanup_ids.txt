@@ -1,0 +1,23 @@
+# Test teachers (Alan Turing e2e accounts)
+user:f9e80440-6cf3-4276-b0fd-ce584cf364cc
+user:340f5db5-d05b-4a18-a219-6829a7ef40e0
+user:5c1e27f0-29b1-44b3-ad5b-085d81ae2b49
+user:acae5513-3ff3-445a-b011-5ae42580a99a
+user:9e2c5c14-34e0-4231-9558-5f41b9c5b04b
+user:96e1e181-c526-4c0a-8701-cdde623f3989
+user:8b38ea6b-cdc3-4db9-adf0-6c2f44c4790b
+# Test courses
+course:74ec0b81-3e7b-452f-bc66-330975384b92
+course:4bb9b294-980d-453f-a8cf-5f8d25a4eb8e
+course:79ec3a17-27ae-4b4f-af0e-55703056b170
+course:790feab2-7c1a-4659-9bc3-337a4135a8bd
+course:1e24361f-6373-4d40-a014-146d0db5e928
+course:7508c13e-5b98-4919-8e19-6dc5c6d416d4
+course:02d6035a-d7bf-44bc-aa74-925eddbafbd2
+# course:d907b34c-4e8b-441d-9b87-b058fcfc22a0
+course:8d959ed5-ea8e-41bb-bb23-a0300c125593
+# course:74995615-fbd6-4a25-8582-085be1b299a5
+# course:405ca078-7922-4bd9-8ce6-afe9644bd4e2
+# Placeholder courses, remove the # to delete
+# course:1ba85e5e-ad44-416b-85c2-bf06efd6ad3b
+# course:25275a80-0a9d-40d6-93ec-f815cf89832c

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str
     ALEMBIC_DATABASE_URL: str | None = None
+    TEST_DATABASE_URL: str | None = None
+    ALLOW_TEST_ON_REMOTE: bool = False
 
     @property
     def alembic_url(self) -> str:
@@ -80,9 +82,28 @@ class Settings(BaseSettings):
 
     AI_PROVIDER: str = "gemini"  # "gemini", "openai", "disabled"
     AI_API_KEY: str = ""
-    AI_MODEL: str = "gemini-3.5-flash"
+    AI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
     AI_MAX_HINTS_PER_LESSON: int = 10
     AI_RATE_LIMIT_PER_MINUTE: int = 3
+
+    # ==========================================
+    # Supabase Storage (Backend Only)
+    # ==========================================
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+
+    @property
+    def effective_gemini_api_key(self) -> str:
+        return (self.GEMINI_API_KEY or self.AI_API_KEY or "").strip()
+
+    @property
+    def effective_gemini_model(self) -> str:
+        model = (self.GEMINI_MODEL or self.AI_MODEL or "gemini-2.5-flash").strip()
+        if model in ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-pro", "gemini-1.0-pro"):
+            return "gemini-2.5-flash"
+        return model
 
     # ==========================================
     # Settings

@@ -15,6 +15,7 @@ class HintResponse(BaseModel):
     hint_text: str
     hint_level: int
     hints_remaining: int
+    source: str = "ai"  # "ai" or "fallback"
 
 
 class ErrorExplanationRequest(BaseModel):

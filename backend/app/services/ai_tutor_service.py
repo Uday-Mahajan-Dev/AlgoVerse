@@ -13,6 +13,7 @@ from app.models.course_enrollment import CourseEnrollment
 from app.models.lesson_completion import LessonCompletion
 from app.models.submission import Submission
 from app.models.problem import Problem
+from app.models.test_case import TestCase
 from app.schemas.ai_tutor import RecommendationItem, AIStatusResponse
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ class AITutorService:
         """Check if AI provider is enabled and a valid API key is present."""
         if not settings.AI_PROVIDER or settings.AI_PROVIDER.lower() == "disabled":
             return False
-        key = (settings.AI_API_KEY or "").strip()
+        key = settings.effective_gemini_api_key
         if not key or key in ("your_api_key_here", "none", "placeholder"):
             return False
         return True
@@ -62,7 +63,7 @@ class AITutorService:
     def get_status(cls) -> AIStatusResponse:
         configured = cls.is_configured()
         provider = settings.AI_PROVIDER or "disabled"
-        model = settings.AI_MODEL or "default"
+        model = settings.effective_gemini_model if configured else (settings.AI_MODEL or "default")
         if configured:
             message = f"AI Tutor active using {provider.capitalize()} ({model})."
         else:
@@ -104,39 +105,37 @@ class AITutorService:
         if provider == "gemini":
             import requests
 
-            api_key = settings.AI_API_KEY
+            api_key = settings.effective_gemini_api_key
             if not api_key:
-                return "AI Tutor is not configured. Missing API key."
+                logger.error("Gemini API key is missing or unconfigured.")
+                raise ValueError("Missing Gemini API key")
 
-            candidates = []
-            if settings.AI_MODEL:
-                candidates.append(settings.AI_MODEL)
-            for m in ["gemini-1.5-flash", "gemini-1.5-flash-latest", "gemini-3.5-flash", "gemini-3.1-flash-lite"]:
-                if m not in candidates:
-                    candidates.append(m)
+            model_name = settings.effective_gemini_model
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
 
             payload: dict[str, Any] = {
                 "contents": [
                     {
                         "role": "user",
-                        "parts": [{"text": user_prompt}]
+                        "parts": [{"text": user_prompt}],
                     }
                 ],
                 "generationConfig": {
-                    "temperature": 0.4
-                }
+                    "temperature": 0.4,
+                },
             }
             if system_prompt:
                 payload["systemInstruction"] = {
                     "role": "user",
-                    "parts": [{"text": system_prompt}]
+                    "parts": [{"text": system_prompt}],
                 }
 
             headers = {"Content-Type": "application/json"}
-            for model_name in candidates:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            max_attempts = 2  # 20s timeout; one retry on 429 / 5xx
+
+            for attempt in range(max_attempts):
                 try:
-                    resp = requests.post(url, headers=headers, json=payload, timeout=15)
+                    resp = requests.post(url, headers=headers, json=payload, timeout=20)
                     if resp.status_code == 200:
                         data = resp.json()
                         candidates_data = data.get("candidates", [])
@@ -145,27 +144,48 @@ class AITutorService:
                             text_parts = [p.get("text", "") for p in parts if "text" in p]
                             if text_parts:
                                 return "".join(text_parts).strip()
+                        logger.error(
+                            "Gemini API returned HTTP 200 but no valid content candidate: %s",
+                            resp.text,
+                        )
+                        raise RuntimeError("Gemini returned empty candidate list")
                     else:
-                        logger.warning(f"Gemini model {model_name} returned HTTP {resp.status_code}: {resp.text}")
+                        logger.error(
+                            "Gemini API error (model=%s, status=%d, attempt=%d/%d): %s",
+                            model_name,
+                            resp.status_code,
+                            attempt + 1,
+                            max_attempts,
+                            resp.text,
+                        )
+                        if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_attempts - 1:
+                            time.sleep(1.0)
+                            continue
+                        raise RuntimeError(f"Gemini API error HTTP {resp.status_code}: {resp.text}")
+                except requests.exceptions.Timeout as te:
+                    logger.error(
+                        "Gemini API timeout after 20s (model=%s, attempt=%d/%d): %s",
+                        model_name,
+                        attempt + 1,
+                        max_attempts,
+                        te,
+                    )
+                    if attempt < max_attempts - 1:
+                        time.sleep(1.0)
+                        continue
+                    raise
                 except Exception as e:
-                    logger.warning(f"Error calling Gemini model {model_name}: {e}")
+                    if not isinstance(e, RuntimeError):
+                        logger.error(
+                            "Gemini API request failed (model=%s, attempt=%d/%d): %s",
+                            model_name,
+                            attempt + 1,
+                            max_attempts,
+                            e,
+                        )
+                    raise
 
-            # SDK Fallback
-            try:
-                import google.generativeai as genai
-                genai.configure(api_key=api_key)
-                model = genai.GenerativeModel(
-                    model_name=settings.AI_MODEL or "gemini-1.5-flash",
-                    system_instruction=system_prompt,
-                    generation_config={"temperature": 0.4},
-                )
-                response = model.generate_content(user_prompt)
-                if response and response.text:
-                    return response.text.strip()
-            except Exception as e:
-                logger.warning(f"Gemini SDK fallback failed: {e}")
-
-            return "Unable to generate a hint at this moment. Please try again."
+            raise RuntimeError("Gemini API call failed after retries")
 
         elif provider == "openai":
             import openai
@@ -180,9 +200,151 @@ class AITutorService:
             )
             if response.choices and response.choices[0].message.content:
                 return response.choices[0].message.content.strip()
-            return "Unable to generate a hint at this moment. Please try again."
+            raise RuntimeError("OpenAI returned empty response")
 
-        return FALLBACK_MESSAGE
+        raise ValueError(f"Unsupported AI provider: {provider}")
+
+    @classmethod
+    def _build_deterministic_hint(
+        cls,
+        db: Session,
+        student_id: UUID,
+        lesson_id: UUID,
+        hint_level: int,
+        code: str | None = None,
+        error_info: str | None = None,
+    ) -> str:
+        """
+        Build a deterministic fallback hint for the requested level (L1/L2/L3),
+        built from problem title, verdict (WA/CE/TLE/RE), and the first failing VISIBLE test case
+        (never hidden test data). Full solution code is never revealed.
+        """
+        problem = db.query(Problem).filter(Problem.lesson_id == lesson_id).first()
+        if not problem:
+            problem = db.query(Problem).filter(Problem.id == lesson_id).first()
+
+        lesson = None
+        if not problem:
+            lesson = db.query(Lesson).filter(Lesson.id == lesson_id).first()
+
+        problem_title = (
+            problem.title if problem else (lesson.title if lesson else "this problem")
+        )
+
+        recent_sub = None
+        if problem:
+            recent_sub = (
+                db.query(Submission)
+                .filter(
+                    Submission.student_id == student_id,
+                    Submission.problem_id == problem.id,
+                )
+                .order_by(Submission.created_at.desc())
+                .first()
+            )
+
+        verdict = "WA"
+        if recent_sub and recent_sub.verdict:
+            verdict = recent_sub.verdict.upper()
+
+        if error_info:
+            ei = error_info.upper()
+            if "TLE" in ei or "TIME LIMIT" in ei:
+                verdict = "TLE"
+            elif "CE" in ei or "COMPIL" in ei or "SYNTAX" in ei:
+                verdict = "CE"
+            elif "RE" in ei or "RUNTIME" in ei or "EXCEPTION" in ei:
+                verdict = "RE"
+            elif "WA" in ei or "WRONG ANSWER" in ei:
+                verdict = "WA"
+
+        visible_test = None
+        if problem:
+            if recent_sub and recent_sub.failed_test_index is not None:
+                tcs = (
+                    db.query(TestCase)
+                    .filter(TestCase.problem_id == problem.id)
+                    .order_by(TestCase.order_index)
+                    .all()
+                )
+                if 0 <= recent_sub.failed_test_index < len(tcs):
+                    cand = tcs[recent_sub.failed_test_index]
+                    if not cand.is_hidden:
+                        visible_test = cand
+
+            if not visible_test:
+                visible_test = (
+                    db.query(TestCase)
+                    .filter(
+                        TestCase.problem_id == problem.id,
+                        TestCase.is_hidden == False,
+                    )
+                    .order_by(TestCase.order_index)
+                    .first()
+                )
+
+        compiler_line = ""
+        raw_error = error_info or (recent_sub.error_message if recent_sub else "") or ""
+        if raw_error:
+            for l in raw_error.splitlines():
+                cleaned = l.strip()
+                if cleaned and not cleaned.startswith("Traceback") and not cleaned.startswith("File "):
+                    compiler_line = cleaned
+                    break
+            if not compiler_line and raw_error.strip():
+                compiler_line = raw_error.strip().splitlines()[0]
+
+        if verdict == "TLE":
+            if hint_level == 1:
+                return f"Check your loop condition in '{problem_title}'; can it run forever without progressing?"
+            elif hint_level == 2:
+                return "Look closely at where your loop variables or recursion base cases are updated. Ensure that every branch progresses toward the stopping condition."
+            else:
+                return "Your algorithm may have an O(N²) or higher time complexity that is too slow for large inputs. Consider using a hash map or two-pointer approach to achieve O(N) or O(N log N) runtime."
+
+        elif verdict == "CE":
+            if compiler_line:
+                first_words = compiler_line
+                if hint_level == 1:
+                    return f"Your code has a compiler error: '{first_words}'. Check for syntax issues, matching brackets, or semicolons on that line."
+                elif hint_level == 2:
+                    return f"The compiler points to: '{first_words}'. Verify that variable types, method signatures, and class names match the required specification."
+                else:
+                    return "Review the required function signature and standard library imports. Ensure all variables are properly declared and typed before being used."
+            else:
+                if hint_level == 1:
+                    return f"Your code failed to compile for '{problem_title}'. Check for syntax errors, missing colons, brackets, or semicolons."
+                elif hint_level == 2:
+                    return "Review the function name and parameter types. Ensure they strictly conform to the expected template."
+                else:
+                    return "Check for missing import statements, mismatched variable names, or unclosed string literals in your code."
+
+        elif verdict == "RE":
+            if hint_level == 1:
+                return f"A runtime error occurred in '{problem_title}'. Check if you are accessing an index outside array bounds or dereferencing null/None."
+            elif hint_level == 2:
+                return "Inspect your array indexing and pointer operations. Are you verifying that the collection is non-empty before accessing elements?"
+            else:
+                return "Add defensive boundary checks at the beginning of your function for edge cases like empty inputs, 0, or single-element lists before running the main logic."
+
+        else:  # WA or general
+            if visible_test:
+                in_sample = visible_test.stdin_input.strip()
+                out_sample = visible_test.expected_stdout.strip()
+                if hint_level == 1:
+                    return f"For '{problem_title}', consider the visible sample input `{in_sample}`. Trace your logic by hand: what value does your code produce vs what is expected?"
+                elif hint_level == 2:
+                    explanation_hint = f" ({visible_test.explanation})" if visible_test.explanation else ""
+                    return f"On visible input `{in_sample}`, the expected output is `{out_sample}`{explanation_hint}. Check the exact step where your calculated value deviates."
+                else:
+                    return f"Think about the algorithmic strategy for '{problem_title}': consider what data structure (e.g. hash map, two pointers, or prefix sum) can maintain the required state efficiently."
+            else:
+                if hint_level == 1:
+                    return f"For '{problem_title}', trace your code with a small 2-element example by hand to see where the intermediate calculation diverges."
+                elif hint_level == 2:
+                    return "Check edge cases such as empty inputs, negative values, or zero where off-by-one errors frequently occur."
+                else:
+                    return f"Break down '{problem_title}': initialize your state variables, handle edge cases up front, iterate through the inputs maintaining invariants, and return the formatted answer."
 
     @classmethod
     def get_hint(
@@ -194,26 +356,48 @@ class AITutorService:
         visualization_state: dict[str, Any] | None = None,
         code: str | None = None,
         error_info: str | None = None,
-    ) -> tuple[str, int]:
-        """Generate a contextual, Socratic hint grounded in visualization state or code."""
+    ) -> tuple[str, int, str]:
+        """Generate a contextual, Socratic hint grounded in visualization state or code.
+        Returns (hint_text, hints_remaining, source).
+        """
         remaining = cls._get_hints_remaining(student_id, lesson_id)
 
         if not cls._check_rate_limit(student_id):
-            return "Please wait a moment before requesting another hint.", remaining
+            return (
+                "Please wait a moment before requesting another hint.",
+                remaining,
+                "fallback",
+            )
 
         if remaining <= 0:
             return (
                 "You've used all hints for this lesson. Try revisiting the visualization or asking your teacher.",
                 0,
+                "fallback",
             )
 
+        # If not configured (missing key or disabled), return deterministic fallback hint (never 500)
         if not cls.is_configured():
-            return FALLBACK_MESSAGE, remaining
+            fallback_text = cls._build_deterministic_hint(
+                db=db,
+                student_id=student_id,
+                lesson_id=lesson_id,
+                hint_level=hint_level,
+                code=code,
+                error_info=error_info,
+            )
+            cls._record_hint_used(student_id, lesson_id)
+            new_remaining = cls._get_hints_remaining(student_id, lesson_id)
+            return fallback_text, new_remaining, "fallback"
 
         # Retrieve lesson details
         lesson = db.query(Lesson).filter(Lesson.id == lesson_id).first()
         lesson_title = lesson.title if lesson else "Current Lesson"
-        lesson_type = lesson.content_type.value if lesson and lesson.content_type else "VISUALIZATION"
+        lesson_type = (
+            lesson.content_type.value
+            if lesson and hasattr(lesson.content_type, "value")
+            else (str(lesson.content_type) if lesson else "VISUALIZATION")
+        )
 
         # Construct contextual prompt
         prompt_parts = [
@@ -236,9 +420,20 @@ class AITutorService:
             hint_text = cls._call_llm(SOCRATIC_HINT_SYSTEM_PROMPT, user_prompt)
             cls._record_hint_used(student_id, lesson_id)
             new_remaining = cls._get_hints_remaining(student_id, lesson_id)
-            return hint_text, new_remaining
+            return hint_text, new_remaining, "ai"
         except Exception as e:
-            return f"Error communicating with AI tutor: {str(e)}", remaining
+            logger.error("AI LLM failed in get_hint, using deterministic fallback hint: %s", e)
+            fallback_text = cls._build_deterministic_hint(
+                db=db,
+                student_id=student_id,
+                lesson_id=lesson_id,
+                hint_level=hint_level,
+                code=code,
+                error_info=error_info,
+            )
+            cls._record_hint_used(student_id, lesson_id)
+            new_remaining = cls._get_hints_remaining(student_id, lesson_id)
+            return fallback_text, new_remaining, "fallback"
 
     @classmethod
     def explain_error(
@@ -250,9 +445,6 @@ class AITutorService:
         """Explain a submission error without providing the full solution code."""
         if not cls._check_rate_limit(student_id):
             return "Please wait a moment before requesting another explanation.", None
-
-        if not cls.is_configured():
-            return FALLBACK_MESSAGE, None
 
         submission = (
             db.query(Submission)
@@ -274,6 +466,9 @@ class AITutorService:
         elif submission.actual_output:
             failed_summary += f" | Output: {submission.actual_output}"
 
+        if not cls.is_configured():
+            return f"The submission resulted in {submission.verdict}. Trace your solution with sample test cases to check intermediate state.", failed_summary
+
         user_prompt = (
             f"Problem: {problem_title}\n"
             f"Description: {problem_desc}\n"
@@ -288,7 +483,9 @@ class AITutorService:
             explanation = cls._call_llm(ERROR_EXPLAINER_SYSTEM_PROMPT, user_prompt)
             return explanation, failed_summary
         except Exception as e:
-            return f"Error communicating with AI tutor: {str(e)}", failed_summary
+            logger.error("AI LLM failed in explain_error: %s", e)
+            return f"The submission resulted in {submission.verdict}. Trace your solution with sample test cases to check intermediate state.", failed_summary
+
 
     @classmethod
     def recommend_next(

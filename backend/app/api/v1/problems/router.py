@@ -149,6 +149,7 @@ async def run_trial(
             problem_id=problem_id,
             code=request.code,
             language=request.language.lower(),
+            user_id=current_user.id,
         )
         return result
     except ValueError as e:

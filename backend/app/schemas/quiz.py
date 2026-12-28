@@ -25,7 +25,9 @@ class QuizQuestionResponse(BaseModel):
 class QuizCreate(BaseModel):
     title: str = Field(..., min_length=3, max_length=200)
     description: str = Field(default="")
-    visibility: str = Field(default="CLASS_ONLY")  # "CLASS_ONLY" | "PUBLIC"
+    visibility: str = Field(default="CLASSROOM")  # "CLASSROOM" | "INSTITUTION" | "PUBLIC"
+    institution_id: UUID | None = None
+    notify_team_ids: list[UUID] = Field(default_factory=list)
     time_per_question_seconds: int = Field(default=30, ge=10, le=120)
     scoring_mode: str = Field(default="FLAT")  # "FLAT" | "TIME_MULTIPLIER"
     time_limit_seconds: int | None = None
@@ -38,6 +40,8 @@ class QuizUpdate(BaseModel):
     title: str | None = Field(None, min_length=3, max_length=200)
     description: str | None = None
     visibility: str | None = None
+    institution_id: UUID | None = None
+    notify_team_ids: list[UUID] = Field(default_factory=list)
     time_per_question_seconds: int | None = Field(None, ge=10, le=120)
     scoring_mode: str | None = None
     time_limit_seconds: int | None = None
@@ -49,6 +53,8 @@ class QuizResponse(BaseModel):
     id: UUID
     teacher_id: UUID
     teacher_name: str | None = None
+    institution_id: UUID | None = None
+    institution_name: str | None = None
     title: str
     description: str
     visibility: str

@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.models.admin_audit_log import AdminAuditLog
 from app.models.teacher_profile import TeacherProfile
 from app.models.user import User
 from app.schemas.admin_educator import (
@@ -51,6 +53,7 @@ class AdminEducatorService:
         db: Session,
         educator_id: UUID,
         is_verified: bool,
+        admin_user: User | None = None,
     ) -> EducatorVerificationActionResponse:
         profile = db.scalar(
             select(TeacherProfile).where(
@@ -66,7 +69,29 @@ class AdminEducatorService:
                 detail=f"Educator profile not found for id {educator_id}",
             )
 
+        now_utc = datetime.now(timezone.utc)
         profile.is_verified = is_verified
+        if is_verified:
+            profile.status = "VERIFIED"
+            profile.approved_at = now_utc
+            profile.is_class_active = True
+            if admin_user:
+                profile.approved_by = admin_user.id
+        else:
+            profile.status = "REVOKED"
+
+        action_name = "VERIFY_EDUCATOR" if is_verified else "REVOKE_EDUCATOR"
+        if admin_user:
+            audit = AdminAuditLog(
+                admin_id=admin_user.id,
+                action=action_name,
+                target_type="FACULTY",
+                target_id=str(profile.user_id),
+                details={"profile_id": str(profile.id), "is_verified": is_verified},
+                created_at=now_utc,
+            )
+            db.add(audit)
+
         db.commit()
         db.refresh(profile)
 
@@ -78,9 +103,9 @@ class AdminEducatorService:
         )
 
     @staticmethod
-    def verify_educator(db: Session, educator_id: UUID) -> EducatorVerificationActionResponse:
-        return AdminEducatorService.set_educator_verification(db, educator_id, is_verified=True)
+    def verify_educator(db: Session, educator_id: UUID, admin_user: User | None = None) -> EducatorVerificationActionResponse:
+        return AdminEducatorService.set_educator_verification(db, educator_id, is_verified=True, admin_user=admin_user)
 
     @staticmethod
-    def revoke_educator(db: Session, educator_id: UUID) -> EducatorVerificationActionResponse:
-        return AdminEducatorService.set_educator_verification(db, educator_id, is_verified=False)
+    def revoke_educator(db: Session, educator_id: UUID, admin_user: User | None = None) -> EducatorVerificationActionResponse:
+        return AdminEducatorService.set_educator_verification(db, educator_id, is_verified=False, admin_user=admin_user)

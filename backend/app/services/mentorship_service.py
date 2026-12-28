@@ -11,6 +11,8 @@ from app.models.professor_rating import ProfessorRating
 from app.models.role import Role
 from app.models.student_teacher import StudentTeacher
 from app.models.teacher_profile import TeacherProfile
+from app.models.team import Team
+from app.models.team_member import TeamMember
 from app.models.user import User
 from app.schemas.mentorship import (
     ClassroomSettingsResponse,
@@ -92,6 +94,10 @@ class MentorshipService:
                 )
             )
             if not profile:
+                team = db.scalar(select(Team).where(func.upper(Team.class_code) == clean_code))
+                if team:
+                    profile = db.scalar(select(TeacherProfile).where(TeacherProfile.user_id == team.teacher_id))
+            if not profile:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Class with code '{clean_code}' not found.",
@@ -125,6 +131,12 @@ class MentorshipService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Educator account is inactive or not found.",
+            )
+
+        if getattr(profile, "status", None) == "REMOVED" or not getattr(profile, "is_class_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This classroom is no longer active.",
             )
 
         # Phase 7 rule: Unverified educators cannot accept students
@@ -189,6 +201,17 @@ class MentorshipService:
                 detail="You already have a pending mentorship request with this educator.",
             )
 
+        # Resolve team_id if available
+        matched_team_id = None
+        if class_code:
+            t = db.scalar(select(Team).where(func.upper(Team.class_code) == clean_code))
+            if t:
+                matched_team_id = t.id
+        if not matched_team_id and profile:
+            t = db.scalar(select(Team).where(Team.teacher_id == profile.user_id, Team.is_active.is_(True)).order_by(Team.created_at.asc()))
+            if t:
+                matched_team_id = t.id
+
         # Create new request
         new_request = MentorshipRequest(
             student_id=student_id,
@@ -196,6 +219,7 @@ class MentorshipService:
             class_code_attempted=profile.class_code if class_code else None,
             status="PENDING",
             message=message.strip() if message else None,
+            team_id=matched_team_id,
         )
         db.add(new_request)
 
@@ -332,6 +356,27 @@ class MentorshipService:
                 request_id=req.id,
             )
             db.add(link)
+
+        # If linked to a team, also ensure TeamMember is ACTIVE
+        if req.team_id:
+            tm = db.scalar(
+                select(TeamMember).where(
+                    TeamMember.team_id == req.team_id,
+                    TeamMember.student_id == req.student_id,
+                )
+            )
+            if tm:
+                tm.status = "ACTIVE"
+                tm.joined_at = now
+            else:
+                db.add(
+                    TeamMember(
+                        team_id=req.team_id,
+                        student_id=req.student_id,
+                        status="ACTIVE",
+                        joined_at=now,
+                    )
+                )
 
         try:
             db.commit()

@@ -28,7 +28,9 @@ class CustomProblemCreate(BaseModel):
     starter_code_java: str | None = ""
     starter_code_cpp: str | None = ""
     test_cases: list[TestCaseItem] = Field(default_factory=list)
-    visibility: str = Field(default="CLASS_ONLY")  # "CLASS_ONLY" | "PUBLIC"
+    visibility: str = Field(default="CLASSROOM")  # "CLASSROOM" | "INSTITUTION" | "PUBLIC"
+    institution_id: UUID | None = None
+    notify_team_ids: list[UUID] = Field(default_factory=list)
 
 
 class CustomProblemUpdate(BaseModel):
@@ -40,12 +42,16 @@ class CustomProblemUpdate(BaseModel):
     starter_code_cpp: str | None = None
     test_cases: list[TestCaseItem] | None = None
     visibility: str | None = None
+    institution_id: UUID | None = None
+    notify_team_ids: list[UUID] = Field(default_factory=list)
 
 
 class CustomProblemResponse(BaseModel):
     id: UUID
     teacher_id: UUID
     teacher_name: str | None = None
+    institution_id: UUID | None = None
+    institution_name: str | None = None
     title: str
     description: str
     starter_code: str | None = None

@@ -2,6 +2,7 @@ import uuid
 from sqlalchemy import (
     Boolean,
     ForeignKey,
+    Integer,
     String,
     Text,
 )
@@ -44,6 +45,28 @@ class Course(BaseModel):
     topic_category: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
+    )
+
+    summary: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+    )
+
+    difficulty_range: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    display_order: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+    icon: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
     )
 
     is_published: Mapped[bool] = mapped_column(

@@ -9,6 +9,7 @@ import '../../../../core/constants/dob_constants.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/storage/token_storage.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../institution/presentation/widgets/institution_picker_sheet.dart';
 import '../../data/google_birthday_service.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -26,6 +27,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Map<String, dynamic>? _userData;
   List<dynamic> _badges = [];
   Map<String, dynamic>? _educatorApplication;
+  Map<String, dynamic>? _userInstitution;
   bool _isImportingGoogleDob = false;
 
   @override
@@ -69,6 +71,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         appData = null;
       }
 
+      Map<String, dynamic>? instData;
+      try {
+        instData = await ApiClient.getUserInstitution(accessToken: token);
+      } catch (_) {
+        instData = null;
+      }
+
       // Re-fetch role and update Riverpod state seamlessly without forcing logout
       ref.read(authNotifierProvider.notifier).refreshCurrentUser();
 
@@ -77,6 +86,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           _userData = data;
           _badges = badges;
           _educatorApplication = appData;
+          _userInstitution = instData;
           _isLoading = false;
         });
       }
@@ -412,6 +422,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
                             // Profile Header & Socials
                             _buildProfileHeader(theme),
+                            const SizedBox(height: 24),
+
+                            // University / Institution Card
+                            _buildInstitutionCard(theme),
                             const SizedBox(height: 24),
 
                             // Achievements & Badges Section
@@ -1044,6 +1058,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ? appliedAt.substring(0, 10)
           : '';
 
+      final docs = _educatorApplication?['documents'] as List<dynamic>? ?? [];
+      final docCount = docs.length;
+
       return Card(
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -1075,7 +1092,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'Role: $requestedRole • $inst${formattedDate.isNotEmpty ? " • Applied $formattedDate" : ""}',
+                          'Role: $requestedRole • $inst${formattedDate.isNotEmpty ? " • Applied $formattedDate" : ""}${docCount > 0 ? " • $docCount document${docCount > 1 ? "s" : ""} attached" : ""}',
                           style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                         ),
                       ],
@@ -1268,6 +1285,405 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildInstitutionCard(ThemeData theme) {
+    final inst = _userInstitution;
+    final hasInst = inst != null && inst['institution_id'] != null;
+    final instName = inst?['institution_name']?.toString() ?? 'Independent Learner';
+    final deptName = inst?['department_name']?.toString();
+    final deptCode = inst?['department_code']?.toString();
+    final verification = inst?['verification']?.toString() ?? 'UNVERIFIED';
+    final collegeEmail = inst?['college_email']?.toString();
+
+    Color badgeColor;
+    Color badgeTextColor;
+    IconData? badgeIcon;
+    String badgeLabel;
+
+    switch (verification) {
+      case 'ADMIN_VERIFIED':
+        badgeColor = Colors.green.shade50;
+        badgeTextColor = Colors.green.shade800;
+        badgeIcon = Icons.verified_rounded;
+        badgeLabel = 'OFFICIALLY VERIFIED';
+        break;
+      case 'EMAIL_VERIFIED':
+        badgeColor = Colors.blue.shade50;
+        badgeTextColor = Colors.blue.shade800;
+        badgeIcon = Icons.verified_user_rounded;
+        badgeLabel = 'EMAIL VERIFIED';
+        break;
+      case 'UNVERIFIED':
+      default:
+        badgeColor = Colors.grey.shade100;
+        badgeTextColor = Colors.grey.shade700;
+        badgeIcon = Icons.help_outline_rounded;
+        badgeLabel = 'UNVERIFIED';
+        break;
+    }
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: Colors.grey.shade300),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: Colors.indigo.withValues(alpha: 0.1),
+                  child: const Icon(Icons.school_rounded, color: Colors.indigo, size: 22),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'My Institution',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (hasInst)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: badgeTextColor.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(badgeIcon, size: 14, color: badgeTextColor),
+                        const SizedBox(width: 4),
+                        Text(
+                          badgeLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: badgeTextColor,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (!hasInst) ...[
+              Text(
+                'Join your campus network to connect with professors, access private class teams, and participate in college coding challenges.',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade600, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => _openInstitutionPicker(),
+                icon: const Icon(Icons.search_rounded, size: 18),
+                label: const Text('Select College / Institution'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.indigo,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ] else ...[
+              Text(
+                instName,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              if (deptName != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Department: $deptName${deptCode != null ? ' ($deptCode)' : ''}',
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                ),
+              ],
+              if (verification == 'UNVERIFIED') ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.amber.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.mark_email_unread_outlined, size: 20, color: Colors.amber.shade900),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Verify with your official college email to get the verified campus badge.',
+                          style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => _openVerifyCollegeEmailDialog(),
+                  icon: const Icon(Icons.email_outlined, size: 16),
+                  label: const Text('Verify with college email'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.indigo,
+                    side: const BorderSide(color: Colors.indigo),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ] else if (collegeEmail != null && collegeEmail.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded, size: 14, color: Colors.green.shade700),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Verified as $collegeEmail',
+                        style: TextStyle(fontSize: 12, color: Colors.green.shade800),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _openInstitutionPicker(),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                    label: const Text('Change'),
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _clearInstitution(),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    label: const Text('Leave (Independent Learner)'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openInstitutionPicker() {
+    InstitutionPickerSheet.show(
+      context,
+      currentInstitutionId: _userInstitution?['institution_id']?.toString(),
+      currentDepartmentId: _userInstitution?['department_id']?.toString(),
+      onSelected: (updated) {
+        setState(() {
+          _userInstitution = updated;
+        });
+        _loadProfileAndBadges();
+      },
+    );
+  }
+
+  Future<void> _clearInstitution() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Leave Institution?'),
+        content: const Text(
+          'You will become an Independent Learner. You can rejoin or select another college anytime.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      final token = await TokenStorage.getAccessToken();
+      await ApiClient.setUserInstitution(institutionId: null, accessToken: token);
+      if (!mounted) return;
+      setState(() {
+        _userInstitution = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Switched to Independent Learner.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed: ${e.toString().replaceAll('Exception: ', '')}')),
+      );
+    }
+  }
+
+  Future<void> _openVerifyCollegeEmailDialog() async {
+    final emailCtrl = TextEditingController();
+    final otpCtrl = TextEditingController();
+    bool otpSent = false;
+    bool isSubmitting = false;
+    String? dialogError;
+
+    await showDialog(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            title: Text(otpSent ? 'Enter Verification Code' : 'Verify College Email'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (dialogError != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        dialogError!,
+                        style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (!otpSent) ...[
+                    Text(
+                      'Enter your official student or faculty email assigned by your institution.',
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'College Email Address',
+                        hintText: 'e.g. yourname@vit.edu.in',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ] else ...[
+                    Text(
+                      'A 6-digit verification code was sent to ${emailCtrl.text.trim()}.',
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: otpCtrl,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: const InputDecoration(
+                        labelText: '6-digit OTP Code',
+                        hintText: '123456',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSubmitting ? null : () => Navigator.of(dialogCtx).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          isSubmitting = true;
+                          dialogError = null;
+                        });
+
+                        try {
+                          final token = await TokenStorage.getAccessToken();
+                          if (!otpSent) {
+                            final email = emailCtrl.text.trim();
+                            if (email.isEmpty || !email.contains('@')) {
+                              setDialogState(() {
+                                dialogError = 'Please enter a valid email address';
+                                isSubmitting = false;
+                              });
+                              return;
+                            }
+                            await ApiClient.sendCollegeEmailOtp(email: email, accessToken: token);
+                            setDialogState(() {
+                              otpSent = true;
+                              isSubmitting = false;
+                            });
+                          } else {
+                            final otp = otpCtrl.text.trim();
+                            if (otp.length != 6) {
+                              setDialogState(() {
+                                dialogError = 'Please enter the 6-digit code';
+                                isSubmitting = false;
+                              });
+                              return;
+                            }
+                            final res = await ApiClient.confirmCollegeEmailOtp(
+                              email: emailCtrl.text.trim(),
+                              otpCode: otp,
+                              accessToken: token,
+                            );
+                            if (mounted && context.mounted) {
+                              setState(() {
+                                _userInstitution = res;
+                              });
+                              Navigator.of(dialogCtx).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('College email verified successfully!'),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          setDialogState(() {
+                            dialogError = e.toString().replaceAll('Exception: ', '');
+                            isSubmitting = false;
+                          });
+                        }
+                      },
+                child: isSubmitting
+                    ? const SizedBox(
+                        height: 16,
+                        width: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(otpSent ? 'Confirm OTP' : 'Send Code'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

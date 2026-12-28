@@ -9,6 +9,12 @@ from app.models.teacher_profile import TeacherProfile
 from app.models.user import User
 from app.repositories.role_repository import RoleRepository
 from app.schemas.badge import UserBadgeResponse
+from app.schemas.institution import (
+    ConfirmCollegeEmailOTPRequest,
+    InstitutionMemberResponse,
+    SetUserInstitutionRequest,
+    VerifyCollegeEmailRequest,
+)
 from app.schemas.user import UserResponse, UserUpdate
 from app.services.badge_service import BadgeService
 
@@ -162,3 +168,43 @@ def get_my_badges(
 ):
     role_name = current_user.role.name if current_user.role else "STUDENT"
     return BadgeService.get_user_badges(db=db, user_id=current_user.id, role=role_name)
+
+
+@router.get("/me/institution", response_model=InstitutionMemberResponse | None, summary="Get current user's active institution membership")
+def get_my_institution(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.institution_service import InstitutionService
+    return InstitutionService.get_user_institution_membership(db=db, user_id=current_user.id)
+
+
+@router.put("/me/institution", response_model=InstitutionMemberResponse | None, summary="Select or change institution and department")
+def set_my_institution(
+    data: SetUserInstitutionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.institution_service import InstitutionService
+    return InstitutionService.set_user_institution(db=db, user=current_user, data=data)
+
+
+@router.post("/me/institution/verify-email", summary="Send verification OTP to college email")
+def send_college_email_verification(
+    data: VerifyCollegeEmailRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.institution_service import InstitutionService
+    return InstitutionService.send_college_email_otp(db=db, user=current_user, data=data)
+
+
+@router.post("/me/institution/confirm-otp", response_model=InstitutionMemberResponse, summary="Confirm OTP sent to college email")
+def confirm_college_email_verification(
+    data: ConfirmCollegeEmailOTPRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.institution_service import InstitutionService
+    return InstitutionService.confirm_college_email_otp(db=db, user=current_user, data=data)
+

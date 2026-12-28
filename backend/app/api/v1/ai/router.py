@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
@@ -12,6 +14,8 @@ from app.schemas.ai_tutor import (
     AIStatusResponse,
 )
 from app.services.ai_tutor_service import AITutorService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["AI Mentorship"])
 
@@ -39,20 +43,30 @@ def get_hint(
     db: Session = Depends(get_db),
     current_student: User = Depends(get_current_student),
 ) -> HintResponse:
-    hint_text, remaining = AITutorService.get_hint(
-        db=db,
-        student_id=current_student.id,
-        lesson_id=payload.lesson_id,
-        hint_level=payload.hint_level,
-        visualization_state=payload.visualization_state,
-        code=payload.code,
-        error_info=payload.error_info,
-    )
-    return HintResponse(
-        hint_text=hint_text,
-        hint_level=payload.hint_level,
-        hints_remaining=remaining,
-    )
+    try:
+        hint_text, remaining, source = AITutorService.get_hint(
+            db=db,
+            student_id=current_student.id,
+            lesson_id=payload.lesson_id,
+            hint_level=payload.hint_level,
+            visualization_state=payload.visualization_state,
+            code=payload.code,
+            error_info=payload.error_info,
+        )
+        return HintResponse(
+            hint_text=hint_text,
+            hint_level=payload.hint_level,
+            hints_remaining=remaining,
+            source=source,
+        )
+    except Exception as e:
+        logger.error("Unhandled error in hint endpoint: %s", e, exc_info=True)
+        return HintResponse(
+            hint_text="Trace your code with the sample visible test cases step-by-step to find where the logic diverges.",
+            hint_level=payload.hint_level,
+            hints_remaining=10,
+            source="fallback",
+        )
 
 
 @router.post(

@@ -187,10 +187,25 @@ class ApiClient {
         onUnauthorizedSession?.call();
         throw Exception('Session expired. Please log in again.');
       }
-      final detail = body['detail']?.toString();
+      String? errorMessage;
+      if (body['detail'] != null) {
+        if (body['detail'] is List) {
+          final list = body['detail'] as List;
+          if (list.isNotEmpty && list.first is Map && list.first['msg'] != null) {
+            errorMessage = list.first['msg'].toString();
+          } else {
+            errorMessage = body['detail'].toString();
+          }
+        } else {
+          errorMessage = body['detail']?.toString();
+        }
+      } else if (body['message'] != null) {
+        errorMessage = body['message']?.toString();
+      }
+
       throw Exception(
-        detail != null && detail.isNotEmpty
-            ? detail
+        errorMessage != null && errorMessage.isNotEmpty
+            ? errorMessage
             : 'Something went wrong. Please try again.',
       );
     }
@@ -208,6 +223,8 @@ class ApiClient {
         final decoded = jsonDecode(response.body);
         if (decoded is List) {
           list = decoded;
+        } else if (decoded is Map && decoded['items'] is List) {
+          list = decoded['items'] as List<dynamic>;
         }
       } catch (_) {
         list = [];
@@ -457,12 +474,52 @@ class ApiClient {
     required String institutionName,
     required String designation,
     required String subjectExpertise,
+    String? institutionId,
+    String? departmentId,
     String? bio,
     String? supervisorEmail,
+    bool consent = true,
+    String documentType = 'FACULTY_ID_CARD',
+    List<int>? documentBytes,
+    String? documentFilename,
   }) async {
+    final uri = Uri.parse('$baseUrl/educator-applications');
+    if (documentBytes != null && documentBytes.isNotEmpty) {
+      final request = http.MultipartRequest('POST', uri);
+      request.headers['Authorization'] = 'Bearer $accessToken';
+      request.headers['Accept'] = 'application/json';
+      request.fields['requested_role'] = requestedRole;
+      request.fields['date_of_birth'] = dateOfBirth;
+      request.fields['institution_name'] = institutionName;
+      request.fields['designation'] = designation;
+      request.fields['subject_expertise'] = subjectExpertise;
+      request.fields['consent'] = consent ? 'true' : 'false';
+      request.fields['document_type'] = documentType;
+      if (institutionId != null && institutionId.isNotEmpty) {
+        request.fields['institution_id'] = institutionId;
+      }
+      if (departmentId != null && departmentId.isNotEmpty) {
+        request.fields['department_id'] = departmentId;
+      }
+      if (bio != null && bio.isNotEmpty) request.fields['bio'] = bio;
+      if (supervisorEmail != null && supervisorEmail.isNotEmpty) {
+        request.fields['supervisor_email'] = supervisorEmail;
+      }
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          documentBytes,
+          filename: documentFilename ?? 'document.jpg',
+        ),
+      );
+      final streamed = await request.send().timeout(AppConstants.requestTimeout);
+      final response = await http.Response.fromStream(streamed);
+      return _handleResponse(response);
+    }
+
     final response = await http
         .post(
-          Uri.parse('$baseUrl/educator-applications'),
+          uri,
           headers: {
             'Authorization': 'Bearer $accessToken',
             'Content-Type': 'application/json',
@@ -474,10 +531,170 @@ class ApiClient {
             'institution_name': institutionName,
             'designation': designation,
             'subject_expertise': subjectExpertise,
+            'consent': consent,
+            'document_type': documentType,
+            if (institutionId != null && institutionId.isNotEmpty)
+              'institution_id': institutionId,
+            if (departmentId != null && departmentId.isNotEmpty)
+              'department_id': departmentId,
             if (bio != null && bio.isNotEmpty) 'bio': bio,
             if (supervisorEmail != null && supervisorEmail.isNotEmpty)
               'supervisor_email': supervisorEmail,
           }),
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> provideMoreEducatorInfo({
+    required String accessToken,
+    required String applicationId,
+    String? message,
+    List<int>? fileBytes,
+    String? filename,
+    String documentType = 'FACULTY_ID_CARD',
+  }) async {
+    final uri = Uri.parse('$baseUrl/educator-applications/$applicationId/provide-info');
+    if (fileBytes != null && fileBytes.isNotEmpty) {
+      final request = http.MultipartRequest('POST', uri);
+      request.headers['Authorization'] = 'Bearer $accessToken';
+      request.headers['Accept'] = 'application/json';
+      if (message != null && message.isNotEmpty) {
+        request.fields['message'] = message;
+      }
+      request.fields['document_type'] = documentType;
+      request.files.add(
+        http.MultipartFile.fromBytes('file', fileBytes, filename: filename ?? 'document.jpg'),
+      );
+      final streamed = await request.send().timeout(AppConstants.requestTimeout);
+      final response = await http.Response.fromStream(streamed);
+      return _handleResponse(response);
+    }
+
+    final response = await http
+        .post(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({
+            'message': ?message,
+            'document_type': documentType,
+          }),
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> requestMoreEducatorInfo({
+    required String accessToken,
+    required String applicationId,
+    required String message,
+  }) async {
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/admin/educator-applications/$applicationId/request-info'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'message': message}),
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> uploadEducatorDocument({
+    required String accessToken,
+    required String applicationId,
+    required List<int> fileBytes,
+    required String filename,
+    String documentType = 'AADHAAR_MASKED',
+  }) async {
+    final uri = Uri.parse('$baseUrl/educator-applications/$applicationId/documents');
+    final request = http.MultipartRequest('POST', uri);
+    request.headers['Authorization'] = 'Bearer $accessToken';
+    request.headers['Accept'] = 'application/json';
+    request.fields['document_type'] = documentType;
+    request.files.add(
+      http.MultipartFile.fromBytes('file', fileBytes, filename: filename),
+    );
+    final streamed = await request.send().timeout(AppConstants.requestTimeout);
+    final response = await http.Response.fromStream(streamed);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> getEducatorDocuments({
+    required String accessToken,
+    required String applicationId,
+  }) async {
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/educator-applications/$applicationId/documents'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleListResponse(response);
+  }
+
+  static Future<void> deleteEducatorDocument({
+    required String accessToken,
+    required String applicationId,
+    required String documentId,
+  }) async {
+    final response = await http
+        .delete(
+          Uri.parse('$baseUrl/educator-applications/$applicationId/documents/$documentId'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    if (response.statusCode != 204 && response.statusCode != 200) {
+      _handleResponse(response);
+    }
+  }
+
+  static Future<Map<String, dynamic>> getAdminDocumentSignedUrl({
+    required String accessToken,
+    required String applicationId,
+    required String documentId,
+  }) async {
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/admin/educator-applications/$applicationId/documents/$documentId/url'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> purgeAdminExpiredDocuments({
+    required String accessToken,
+  }) async {
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/admin/maintenance/purge-documents'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Accept': 'application/json',
+          },
         )
         .timeout(AppConstants.requestTimeout);
 
@@ -1317,22 +1534,28 @@ class ApiClient {
     String? starterCodeCpp,
     required List<Map<String, dynamic>> testCases,
     String visibility = 'CLASS_ONLY',
+    List<String>? notifyTeamIds,
+    String? institutionId,
   }) async {
     final headers = await _authHeaders(token: accessToken);
+    final bodyData = <String, dynamic>{
+      'title': title,
+      'description': description,
+      'starter_code': starterCode ?? starterCodePython ?? '',
+      'starter_code_python': starterCodePython ?? starterCode ?? '',
+      'starter_code_java': starterCodeJava ?? '',
+      'starter_code_cpp': starterCodeCpp ?? '',
+      'test_cases': testCases,
+      'visibility': visibility,
+    };
+    if (notifyTeamIds != null) bodyData['notify_team_ids'] = notifyTeamIds;
+    if (institutionId != null) bodyData['institution_id'] = institutionId;
+
     final response = await http
         .post(
           Uri.parse('$baseUrl/teachers/custom-problems'),
           headers: headers,
-          body: jsonEncode({
-            'title': title,
-            'description': description,
-            'starter_code': starterCode ?? starterCodePython ?? '',
-            'starter_code_python': starterCodePython ?? starterCode ?? '',
-            'starter_code_java': starterCodeJava ?? '',
-            'starter_code_cpp': starterCodeCpp ?? '',
-            'test_cases': testCases,
-            'visibility': visibility,
-          }),
+          body: jsonEncode(bodyData),
         )
         .timeout(AppConstants.requestTimeout);
 
@@ -1417,6 +1640,8 @@ class ApiClient {
     int? timeLimitSeconds,
     double minMultiplier = 0.5,
     double decay = 0.5,
+    List<String>? notifyTeamIds,
+    String? institutionId,
     required List<Map<String, dynamic>> questions,
   }) async {
     final headers = await _authHeaders(token: accessToken);
@@ -1432,6 +1657,12 @@ class ApiClient {
     };
     if (timeLimitSeconds != null) {
       bodyData['time_limit_seconds'] = timeLimitSeconds;
+    }
+    if (notifyTeamIds != null) {
+      bodyData['notify_team_ids'] = notifyTeamIds;
+    }
+    if (institutionId != null) {
+      bodyData['institution_id'] = institutionId;
     }
 
     final response = await http
@@ -1994,6 +2225,1275 @@ class ApiClient {
         )
         .timeout(AppConstants.requestTimeout);
 
+    return _handleResponse(response);
+  }
+
+  // ============================================================
+  // ADMIN DASHBOARD UPGRADE (PART 1 & 2)
+  // ============================================================
+
+  static Future<Map<String, dynamic>> getAdminOverview({
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/admin/overview'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminEducatorApplicationsPaginated({
+    String? accessToken,
+    String? status,
+    String? q,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final queryParams = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    };
+    if (status != null && status.isNotEmpty && status.toUpperCase() != 'ALL') {
+      queryParams['status'] = status.toUpperCase();
+    }
+    if (q != null && q.trim().length >= 2) {
+      queryParams['q'] = q.trim();
+    }
+    final uri = Uri.parse('$baseUrl/admin/educator-applications')
+        .replace(queryParameters: queryParams);
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminEducators({
+    String? accessToken,
+    String? status,
+    String? q,
+    String? sort,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final queryParams = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    };
+    if (status != null && status.isNotEmpty && status.toLowerCase() != 'all') {
+      queryParams['status'] = status.toLowerCase();
+    }
+    if (q != null && q.trim().length >= 2) {
+      queryParams['q'] = q.trim();
+    }
+    if (sort != null && sort.isNotEmpty) {
+      queryParams['sort'] = sort;
+    }
+    final uri = Uri.parse('$baseUrl/admin/educators')
+        .replace(queryParameters: queryParams);
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminEducatorDetail({
+    required String teacherId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/admin/educators/$teacherId'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminFacultyDocumentSignedUrl({
+    required String teacherId,
+    required String documentId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/admin/educators/$teacherId/documents/$documentId/url'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> removeAdminFaculty({
+    required String teacherId,
+    required String reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/admin/educators/$teacherId/remove'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'reason': reason}),
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminUsers({
+    String? role,
+    String? status,
+    String? institutionId,
+    String? q,
+    int page = 1,
+    int pageSize = 20,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final queryParams = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    };
+    if (role != null && role.isNotEmpty && role.toUpperCase() != 'ALL') {
+      queryParams['role'] = role.toUpperCase();
+    }
+    if (status != null && status.isNotEmpty && status.toUpperCase() != 'ALL') {
+      queryParams['status'] = status.toUpperCase();
+    }
+    if (institutionId != null && institutionId.isNotEmpty) {
+      queryParams['institution_id'] = institutionId;
+    }
+    if (q != null && q.trim().length >= 2) {
+      queryParams['q'] = q.trim();
+    }
+    final uri = Uri.parse('$baseUrl/admin/users')
+        .replace(queryParameters: queryParams);
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminAuditLog({
+    int page = 1,
+    int pageSize = 20,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final uri = Uri.parse('$baseUrl/admin/audit-log').replace(
+      queryParameters: {
+        'page': page.toString(),
+        'page_size': pageSize.toString(),
+      },
+    );
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminProfile({
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/admin/me'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> updateAdminProfileName({
+    required String displayName,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final parts = displayName.trim().split(' ');
+    final firstName = parts.first;
+    final lastName = parts.length > 1 ? parts.sublist(1).join(' ') : '';
+    return updateProfile(
+      accessToken: token,
+      firstName: firstName,
+      lastName: lastName,
+    );
+  }
+
+  // ============================================================
+  // TEAMS SYSTEM: PUBLIC & PRIVATE TEAMS (PART A & B)
+  // ============================================================
+
+  static Future<List<dynamic>> getMyTeams({String? accessToken}) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/teams/mine'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getTeamDetail({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/teams/$teamId'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> createTeam({
+    required String name,
+    String? description,
+    String? subject,
+    required String visibility,
+    int? capacity,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{
+      'name': name,
+      'visibility': visibility,
+    };
+    if (description != null && description.isNotEmpty) {
+      body['description'] = description;
+    }
+    if (subject != null && subject.isNotEmpty) {
+      body['subject'] = subject;
+    }
+    if (visibility == 'PRIVATE' && capacity != null) {
+      body['capacity'] = capacity;
+    }
+
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> updateTeam({
+    required String teamId,
+    String? name,
+    String? description,
+    String? subject,
+    int? capacity,
+    bool? acceptingRequests,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{};
+    if (name != null) body['name'] = name;
+    if (description != null) body['description'] = description;
+    if (subject != null) body['subject'] = subject;
+    if (capacity != null) body['capacity'] = capacity;
+    if (acceptingRequests != null) body['accepting_requests'] = acceptingRequests;
+
+    final response = await http
+        .patch(
+          Uri.parse('$baseUrl/teams/$teamId'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> regenerateTeamCode({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/regenerate-code'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> archiveTeam({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/archive'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> approveTeamJoinRequest({
+    required String teamId,
+    required String requestId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/requests/$requestId/approve'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> rejectTeamJoinRequest({
+    required String teamId,
+    required String requestId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/requests/$requestId/reject'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> removeTeamMember({
+    required String teamId,
+    required String studentId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .delete(
+          Uri.parse('$baseUrl/teams/$teamId/members/$studentId'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> postTeamAnnouncement({
+    required String teamId,
+    required String title,
+    required String message,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/announcements'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({
+            'title': title,
+            'message': message,
+          }),
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> getTeamAnnouncements({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/teams/$teamId/announcements'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<List<dynamic>> discoverPublicTeams({
+    String? query,
+    String? subject,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final qParams = <String, String>{};
+    if (query != null && query.isNotEmpty) qParams['q'] = query;
+    if (subject != null && subject.isNotEmpty) qParams['subject'] = subject;
+
+    final uri = Uri.parse('$baseUrl/teams/discover').replace(
+      queryParameters: qParams.isNotEmpty ? qParams : null,
+    );
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> joinPublicTeam({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/join'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> joinTeamByCode({
+    required String code,
+    String? message,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{
+      'code': code.trim().toUpperCase(),
+    };
+    if (message != null && message.trim().isNotEmpty) {
+      body['message'] = message.trim();
+    }
+
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/join-by-code'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> leaveTeam({
+    required String teamId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/teams/$teamId/leave'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> getStudentJoinedTeams({
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http
+        .get(
+          Uri.parse('$baseUrl/teams/joined'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  // ==========================================
+  // University & Institution Network
+  // ==========================================
+
+  static Future<List<dynamic>> getInstitutions({
+    String? query,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final queryParams = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    };
+    if (query != null && query.trim().isNotEmpty) {
+      queryParams['q'] = query.trim();
+    }
+    final uri = Uri.parse('$baseUrl/institutions').replace(queryParameters: queryParams);
+    final response = await http.get(
+      uri,
+      headers: {
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<List<dynamic>> getUniversities({String? query}) async {
+    final queryParams = <String, String>{};
+    if (query != null && query.trim().isNotEmpty) {
+      queryParams['q'] = query.trim();
+    }
+    final uri = Uri.parse('$baseUrl/universities').replace(
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+    );
+    final response = await http.get(
+      uri,
+      headers: {
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getInstitutionDetails(String id) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/institutions/$id'),
+      headers: {
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> requestInstitution({
+    required String name,
+    required String city,
+    required String state,
+    String? address,
+    String? website,
+    String? officialEmail,
+    List<String>? emailDomains,
+    String? universityName,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{
+      'name': name.trim(),
+      'city': city.trim(),
+      'state': state.trim(),
+      if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
+      if (website != null && website.trim().isNotEmpty) 'website': website.trim(),
+      if (officialEmail != null && officialEmail.trim().isNotEmpty)
+        'official_email': officialEmail.trim(),
+      if (emailDomains != null && emailDomains.isNotEmpty)
+        'email_domains': emailDomains,
+      if (universityName != null && universityName.trim().isNotEmpty)
+        'university_name': universityName.trim(),
+    };
+    final response = await http.post(
+      Uri.parse('$baseUrl/institutions/requests'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>?> getUserInstitution({
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.get(
+      Uri.parse('$baseUrl/users/me/institution'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    if (response.statusCode == 200) {
+      if (response.body.isEmpty || response.body == 'null') return null;
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>?> setUserInstitution({
+    String? institutionId,
+    String? departmentId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{
+      'institution_id': institutionId,
+      'department_id': departmentId,
+    };
+    final response = await http.put(
+      Uri.parse('$baseUrl/users/me/institution'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    if (response.statusCode == 200) {
+      if (response.body.isEmpty || response.body == 'null') return null;
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> sendCollegeEmailOtp({
+    required String email,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/users/me/institution/verify-email'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'email': email.trim()}),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> confirmCollegeEmailOtp({
+    required String email,
+    required String otpCode,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/users/me/institution/confirm-otp'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'email': email.trim(),
+        'otp_code': otpCode.trim(),
+      }),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  // ==========================================
+  // Admin University & Institution Network
+  // ==========================================
+
+  static Future<List<dynamic>> adminGetUniversities({
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/universities'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminCreateUniversity({
+    required String name,
+    String? shortName,
+    required String state,
+    required String city,
+    String? website,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = {
+      'name': name.trim(),
+      if (shortName != null && shortName.trim().isNotEmpty)
+        'short_name': shortName.trim(),
+      'state': state.trim(),
+      'city': city.trim(),
+      if (website != null && website.trim().isNotEmpty)
+        'website': website.trim(),
+      'status': 'VERIFIED',
+    };
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/universities'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminUpdateUniversity({
+    required String id,
+    String? name,
+    String? shortName,
+    String? state,
+    String? city,
+    String? website,
+    String? status,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{
+      if (name != null) 'name': name.trim(),
+      if (shortName != null) 'short_name': shortName.trim(),
+      if (state != null) 'state': state.trim(),
+      if (city != null) 'city': city.trim(),
+      if (website != null) 'website': website.trim(),
+      'status': ?status,
+    };
+    final response = await http.patch(
+      Uri.parse('$baseUrl/admin/universities/$id'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> adminGetInstitutions({
+    String? status,
+    String? query,
+    int page = 1,
+    int pageSize = 50,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final queryParams = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (query != null && query.isNotEmpty) 'q': query,
+    };
+    final uri = Uri.parse('$baseUrl/admin/institutions').replace(queryParameters: queryParams);
+    final response = await http.get(
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminApproveInstitution({
+    required String id,
+    String? reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/institutions/$id/approve'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'reason': ?reason}),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminRejectInstitution({
+    required String id,
+    String? reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/institutions/$id/reject'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'reason': ?reason}),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminSuspendInstitution({
+    required String id,
+    String? reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/institutions/$id/suspend'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'reason': ?reason}),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminReactivateInstitution({
+    required String id,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/institutions/$id/reactivate'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminUpdateInstitution({
+    required String id,
+    required Map<String, dynamic> data,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.patch(
+      Uri.parse('$baseUrl/admin/institutions/$id'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(data),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminAddDepartment({
+    required String institutionId,
+    required String name,
+    required String code,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/institutions/$institutionId/departments'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'name': name.trim(),
+        'code': code.trim().toUpperCase(),
+      }),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminDeleteDepartment({
+    required String institutionId,
+    required String departmentId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.delete(
+      Uri.parse('$baseUrl/admin/institutions/$institutionId/departments/$departmentId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> adminGetInstitutionMembers({
+    required String institutionId,
+    int page = 1,
+    int pageSize = 50,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final uri = Uri.parse('$baseUrl/admin/institutions/$institutionId/members')
+        .replace(queryParameters: {
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    });
+    final response = await http.get(
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> adminUpdateMemberVerification({
+    required String institutionId,
+    required String userId,
+    required String verification,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.patch(
+      Uri.parse('$baseUrl/admin/institutions/$institutionId/members/$userId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'verification': verification,
+      }),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  // ============================================================
+  // PHASE 4: EXPLORE & PUBLIC REACH
+  // ============================================================
+
+  static Future<Map<String, dynamic>> getExplorePublicContent({
+    String? query,
+    String? tag,
+    String? institutionId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final params = <String, String>{};
+    if (query != null && query.isNotEmpty) params['q'] = query;
+    if (tag != null && tag.isNotEmpty) params['tag'] = tag;
+    if (institutionId != null && institutionId.isNotEmpty) params['institution_id'] = institutionId;
+
+    final uri = Uri.parse('$baseUrl/explore/public-content').replace(queryParameters: params.isNotEmpty ? params : null);
+    final response = await http.get(
+      uri,
+      headers: {
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getTeacherPublicReach({String? accessToken}) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.get(
+      Uri.parse('$baseUrl/teachers/analytics/public-reach'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  // ============================================================
+  // PHASE 5: TRUST & SAFETY REPORTS AND MODERATION
+  // ============================================================
+
+  static Future<Map<String, dynamic>> submitReport({
+    required String targetType,
+    required String targetId,
+    required String category,
+    required String description,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/reports'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'target_type': targetType,
+        'target_id': targetId,
+        'category': category,
+        'description': description,
+      }),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminDashboardStats({String? accessToken}) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/dashboard/stats'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> getAdminUserDetail({
+    required String userId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/users/$userId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> suspendUser({
+    required String userId,
+    required String reason,
+    int? days,
+    String? suspendedUntil,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    String? until = suspendedUntil;
+    if (until == null && days != null) {
+      until = DateTime.now().toUtc().add(Duration(days: days)).toIso8601String();
+    }
+    final body = <String, dynamic>{'reason': reason};
+    if (until != null) body['suspended_until'] = until;
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/users/$userId/suspend'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> reactivateUser({
+    required String userId,
+    String? reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/users/$userId/reactivate'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'reason': reason}),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> banUser({
+    required String userId,
+    required String reason,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/users/$userId/ban'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'reason': reason,
+      }),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<List<dynamic>> getAdminReports({
+    String? status,
+    String? category,
+    String? targetType,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final params = <String, String>{};
+    if (status != null && status.isNotEmpty && status != 'ALL') params['status'] = status;
+    if (category != null && category.isNotEmpty && category != 'ALL') params['category'] = category;
+    if (targetType != null && targetType.isNotEmpty && targetType != 'ALL') params['target_type'] = targetType;
+
+    final uri = Uri.parse('$baseUrl/admin/reports').replace(queryParameters: params.isNotEmpty ? params : null);
+    final response = await http.get(
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleListResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> reviewReport({
+    required String reportId,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/reports/$reportId/review'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> resolveReport({
+    required String reportId,
+    required String action,
+    String? adminNotes,
+    int? suspensionDays,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{'action': action};
+    if (adminNotes != null) body['admin_notes'] = adminNotes;
+    if (suspensionDays != null) body['suspension_days'] = suspensionDays;
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/reports/$reportId/resolve'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> rejectReport({
+    required String reportId,
+    String? adminNotes,
+    String? accessToken,
+  }) async {
+    final token = accessToken ?? await TokenStorage.getAccessToken() ?? '';
+    final body = <String, dynamic>{};
+    if (adminNotes != null) body['admin_notes'] = adminNotes;
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/admin/reports/$reportId/reject'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode(body),
+    ).timeout(AppConstants.requestTimeout);
     return _handleResponse(response);
   }
 }

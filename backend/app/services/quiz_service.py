@@ -8,10 +8,15 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.assignment import Assignment
+from app.models.institution import Institution
+from app.models.institution_member import InstitutionMember
 from app.models.quiz import Quiz
 from app.models.quiz_attempt import QuizAttempt
 from app.models.quiz_question import QuizQuestion
 from app.models.student_teacher import StudentTeacher
+from app.models.teacher_profile import TeacherProfile
+from app.models.team import Team
+from app.models.team_member import TeamMember
 from app.models.user import User
 from app.schemas.quiz import (
     QuizAttemptDetail,
@@ -25,6 +30,7 @@ from app.schemas.quiz import (
     QuizSubmitResponse,
 )
 from app.services.badge_service import BadgeService
+from app.services.content_visibility_service import ContentVisibilityService
 from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
@@ -38,11 +44,37 @@ class QuizService:
         teacher_id: UUID,
         data: QuizCreate,
     ) -> QuizResponse:
+        raw_vis = (data.visibility or "CLASSROOM").upper()
+        if raw_vis == "CLASS_ONLY":
+            raw_vis = "CLASSROOM"
+        if raw_vis not in ("CLASSROOM", "INSTITUTION", "PUBLIC"):
+            raw_vis = "CLASSROOM"
+
+        profile = db.scalar(select(TeacherProfile).where(TeacherProfile.user_id == teacher_id))
+        if not profile or not profile.is_verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Faculty account requires administrator verification before creating quizzes for students.",
+            )
+
+        resolved_inst_id = data.institution_id
+        if not resolved_inst_id:
+            fac_mem = db.scalar(
+                select(InstitutionMember.institution_id).where(
+                    InstitutionMember.user_id == teacher_id,
+                    InstitutionMember.verification.in_(["EMAIL_VERIFIED", "ADMIN_VERIFIED"]),
+                )
+            )
+            if fac_mem:
+                resolved_inst_id = fac_mem
+
         quiz = Quiz(
             teacher_id=teacher_id,
             title=data.title.strip(),
             description=data.description.strip() if data.description else "",
-            visibility=data.visibility.upper(),
+            visibility=raw_vis,
+            institution_id=resolved_inst_id,
+            is_hidden=False,
             time_per_question_seconds=data.time_per_question_seconds,
             scoring_mode=data.scoring_mode.upper(),
             time_limit_seconds=data.time_limit_seconds,
@@ -74,30 +106,58 @@ class QuizService:
         teacher = db.scalar(select(User).where(User.id == teacher_id))
         teacher_name = (f"{teacher.first_name or ''} {teacher.last_name or ''}".strip() or teacher.username) if teacher else "Educator"
 
-        # Send notifications to linked classroom students
-        try:
-            student_links = db.scalars(select(StudentTeacher).where(StudentTeacher.teacher_id == teacher_id)).all()
-            student_ids = [sl.student_id for sl in student_links]
-            if student_ids:
-                NotificationService.create_notifications_bulk(
-                    db=db,
-                    user_ids=student_ids,
-                    title="New Live Quiz",
-                    message=f"{teacher_name} started a new quiz: {quiz.title}!",
-                    type="QUIZ",
-                )
-        except Exception as e:
-            logger.warning(f"Error sending quiz notifications: {e}")
+        # Send notifications to linked classroom students if classroom visibility
+        if quiz.visibility in ("CLASSROOM", "CLASS_ONLY"):
+            try:
+                student_links = db.scalars(select(StudentTeacher).where(StudentTeacher.teacher_id == teacher_id)).all()
+                student_ids = [sl.student_id for sl in student_links]
+                if student_ids:
+                    NotificationService.create_notifications_bulk(
+                        db=db,
+                        user_ids=student_ids,
+                        title="New Live Quiz",
+                        message=f"{teacher_name} started a new quiz: {quiz.title}!",
+                        type="QUIZ",
+                    )
+            except Exception as e:
+                logger.warning(f"Error sending quiz notifications: {e}")
+
+        # Notify teams if requested
+        if data.notify_team_ids:
+            for team_id in data.notify_team_ids:
+                team = db.scalar(select(Team).where(Team.id == team_id, Team.teacher_id == teacher_id))
+                if team:
+                    team_stu_ids = db.scalars(
+                        select(TeamMember.student_id).where(
+                            TeamMember.team_id == team.id,
+                            TeamMember.status == "ACTIVE",
+                        )
+                    ).all()
+                    if team_stu_ids:
+                        NotificationService.create_notifications_bulk(
+                            db=db,
+                            user_ids=list(team_stu_ids),
+                            title=f"[{team.name}] New Quiz Available",
+                            message=f"{teacher_name} posted a new quiz: {quiz.title}!",
+                            type="QUIZ",
+                        )
 
         questions = db.scalars(
             select(QuizQuestion).where(QuizQuestion.quiz_id == quiz.id).order_by(QuizQuestion.order_index)
         ).all()
 
+        inst_name = None
+        if quiz.institution_id:
+            inst_obj = db.scalar(select(Institution).where(Institution.id == quiz.institution_id))
+            if inst_obj:
+                inst_name = inst_obj.name
 
         return QuizResponse(
             id=quiz.id,
             teacher_id=quiz.teacher_id,
             teacher_name=teacher_name,
+            institution_id=quiz.institution_id,
+            institution_name=inst_name,
             title=quiz.title,
             description=quiz.description,
             visibility=quiz.visibility,
@@ -166,7 +226,7 @@ class QuizService:
     def get_public_quizzes(db: Session) -> list[QuizResponse]:
         quizzes = db.scalars(
             select(Quiz)
-            .where(Quiz.visibility == "PUBLIC")
+            .where(Quiz.visibility == "PUBLIC", Quiz.is_published.is_(True))
             .options(selectinload(Quiz.questions), selectinload(Quiz.teacher))
             .order_by(Quiz.created_at.desc())
         ).all()
@@ -234,7 +294,10 @@ class QuizService:
 
         quizzes = db.scalars(
             select(Quiz)
-            .where(Quiz.teacher_id.in_(teacher_ids))
+            .where(
+                Quiz.teacher_id.in_(teacher_ids),
+                Quiz.is_published.is_(True),
+            )
             .options(selectinload(Quiz.questions), selectinload(Quiz.teacher))
             .order_by(Quiz.created_at.desc())
         ).all()
@@ -276,19 +339,16 @@ class QuizService:
                 detail="Quiz not found",
             )
 
-        # Check access if CLASS_ONLY
-        if quiz.visibility == "CLASS_ONLY" and quiz.teacher_id != user_id:
-            st = db.scalar(
-                select(StudentTeacher).where(
-                    StudentTeacher.student_id == user_id,
-                    StudentTeacher.teacher_id == quiz.teacher_id,
-                )
-            )
-            if not st:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This quiz is restricted to classroom students of the creator.",
-                )
+        # Enforce content visibility access
+        ContentVisibilityService.check_access(
+            db=db,
+            user_id=user_id,
+            author_id=quiz.teacher_id,
+            visibility=quiz.visibility,
+            institution_id=quiz.institution_id,
+            is_hidden=quiz.is_hidden,
+            content_type="quiz",
+        )
 
         t_name = (f"{quiz.teacher.first_name or ''} {quiz.teacher.last_name or ''}".strip() or quiz.teacher.username) if quiz.teacher else "Educator"
         is_creator = quiz.teacher_id == user_id
@@ -309,10 +369,18 @@ class QuizService:
                 )
             )
 
+        inst_name = None
+        if quiz.institution_id:
+            inst_obj = db.scalar(select(Institution).where(Institution.id == quiz.institution_id))
+            if inst_obj:
+                inst_name = inst_obj.name
+
         return QuizResponse(
             id=quiz.id,
             teacher_id=quiz.teacher_id,
             teacher_name=t_name,
+            institution_id=quiz.institution_id,
+            institution_name=inst_name,
             title=quiz.title,
             description=quiz.description,
             visibility=quiz.visibility,
@@ -343,7 +411,12 @@ class QuizService:
         if data.description is not None:
             quiz.description = data.description.strip()
         if data.visibility is not None:
-            quiz.visibility = data.visibility.upper()
+            new_vis = data.visibility.upper()
+            if new_vis == "CLASS_ONLY":
+                new_vis = "CLASSROOM"
+            quiz.visibility = new_vis
+        if data.institution_id is not None:
+            quiz.institution_id = data.institution_id
         if data.time_per_question_seconds is not None:
             quiz.time_per_question_seconds = data.time_per_question_seconds
         if data.scoring_mode is not None:
@@ -354,6 +427,29 @@ class QuizService:
             quiz.min_multiplier = data.min_multiplier
         if data.decay is not None:
             quiz.decay = data.decay
+
+        # Notify teams if requested
+        if data.notify_team_ids:
+            teacher_user = db.scalar(select(User).where(User.id == teacher_id))
+            t_name = (f"{teacher_user.first_name or ''} {teacher_user.last_name or ''}".strip() or teacher_user.username) if teacher_user else "Educator"
+            for team_id in data.notify_team_ids:
+                team = db.scalar(select(Team).where(Team.id == team_id, Team.teacher_id == teacher_id))
+                if team:
+                    team_stu_ids = db.scalars(
+                        select(TeamMember.student_id).where(
+                            TeamMember.team_id == team.id,
+                            TeamMember.status == "ACTIVE",
+                        )
+                    ).all()
+                    if team_stu_ids:
+                        NotificationService.create_notifications_bulk(
+                            db=db,
+                            user_ids=list(team_stu_ids),
+                            title=f"[{team.name}] Quiz Updated",
+                            message=f"{t_name} updated quiz: {quiz.title}!",
+                            type="QUIZ",
+                        )
+
         db.commit()
         db.refresh(quiz)
         return QuizService.get_quiz_by_id(db, quiz.id, teacher_id)
@@ -376,6 +472,17 @@ class QuizService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Quiz not found",
             )
+
+        # Enforce content visibility access
+        ContentVisibilityService.check_access(
+            db=db,
+            user_id=student_id,
+            author_id=quiz.teacher_id,
+            visibility=quiz.visibility,
+            institution_id=quiz.institution_id,
+            is_hidden=quiz.is_hidden,
+            content_type="quiz",
+        )
 
         question_map = {q.id: q for q in quiz.questions}
         total_questions = len(quiz.questions)

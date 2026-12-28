@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -30,6 +31,29 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
   bool _isDobLocked = false;
   Map<String, dynamic>? _userData;
 
+  String _selectedDocType = 'FACULTY_ID_CARD';
+  final List<PlatformFile> _selectedFiles = [];
+  bool _consentAgreed = false;
+  String? _fileError;
+  bool _isPickingFile = false;
+
+  Map<String, dynamic>? _existingApplication;
+  Map<String, dynamic>? _userInstitution;
+  bool _hasVerifiedCollegeEmail = false;
+  String? _selectedInstitutionId;
+  String? _selectedDepartmentId;
+  final _provideInfoController = TextEditingController();
+  bool _isSubmittingInfo = false;
+
+  final Map<String, String> _documentTypeLabels = {
+    'FACULTY_ID_CARD': 'Faculty ID Card (Recommended)',
+    'INSTITUTION_LETTER': 'Institution Letter / Appointment',
+    'MASKED_AADHAAR': 'Masked Aadhaar (Only last 4 digits visible)',
+    'OTHER_GOVT_ID': 'Other Government ID',
+    'PAN': 'PAN Card',
+    'PASSPORT': 'Passport',
+  };
+
   final List<String> _allDesignations = [
     'Professor',
     'Assistant Professor',
@@ -59,6 +83,26 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
         if (_isUnder25) {
           _selectedDesignation = 'Teaching Assistant';
         }
+
+        try {
+          final app = await ApiClient.getMyEducatorApplication(accessToken: token);
+          _existingApplication = app;
+        } catch (_) {}
+
+        try {
+          final inst = await ApiClient.getUserInstitution(accessToken: token);
+          _userInstitution = inst;
+          if (inst != null) {
+            final ver = inst['verification']?.toString();
+            _hasVerifiedCollegeEmail = (ver == 'EMAIL_VERIFIED' || ver == 'ADMIN_VERIFIED');
+            _selectedInstitutionId = inst['institution']?['id']?.toString() ?? inst['institution_id']?.toString();
+            _selectedDepartmentId = inst['department_id']?.toString();
+            final name = inst['institution']?['name']?.toString() ?? '';
+            if (name.isNotEmpty && _institutionController.text.isEmpty) {
+              _institutionController.text = name;
+            }
+          }
+        } catch (_) {}
       }
     } catch (_) {}
     if (mounted) {
@@ -72,6 +116,7 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
     _subjectController.dispose();
     _bioController.dispose();
     _supervisorEmailController.dispose();
+    _provideInfoController.dispose();
     super.dispose();
   }
 
@@ -108,6 +153,79 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
     }
   }
 
+  Future<void> _pickDocumentFile() async {
+    if (_selectedFiles.length >= 2) {
+      setState(() => _fileError = 'Maximum of 2 documents allowed (e.g. front + back).');
+      return;
+    }
+
+    setState(() {
+      _isPickingFile = true;
+      _fileError = null;
+    });
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
+        withData: true,
+      );
+
+      if (result != null && result.files.isNotEmpty) {
+        final file = result.files.first;
+        final ext = file.extension?.toLowerCase();
+        if (ext != 'jpg' && ext != 'jpeg' && ext != 'png' && ext != 'pdf') {
+          setState(() => _fileError = 'Only JPEG, PNG, and PDF files are allowed.');
+          return;
+        }
+
+        if (file.size > 5 * 1024 * 1024) {
+          setState(() => _fileError = 'File exceeds maximum size of 5 MB.');
+          return;
+        }
+
+        if (file.bytes == null || file.bytes!.isEmpty) {
+          setState(() => _fileError = 'Could not read file data. Please try another file.');
+          return;
+        }
+
+        setState(() {
+          _selectedFiles.add(file);
+          _fileError = null;
+        });
+      }
+    } catch (e) {
+      setState(() => _fileError = 'Failed to select file: $e');
+    } finally {
+      if (mounted) setState(() => _isPickingFile = false);
+    }
+  }
+
+  void _removeDocumentFile(int index) {
+    setState(() {
+      if (index >= 0 && index < _selectedFiles.length) {
+        _selectedFiles.removeAt(index);
+        _fileError = null;
+      }
+    });
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  bool get _canSubmit {
+    if (_isSubmitting) return false;
+    if (_selectedDob == null) return false;
+    if (!DobConstants.isWithinRange(_selectedDob!)) return false;
+    if (_isUnder25 && _selectedDesignation == 'Professor') return false;
+    if (!_hasVerifiedCollegeEmail && _selectedFiles.isEmpty) return false;
+    if (!_consentAgreed) return false;
+    return true;
+  }
+
   Future<void> _submit() async {
     if (_selectedDob == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -123,6 +241,26 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Age must be between 17 and 80 years old.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (!_hasVerifiedCollegeEmail && _selectedFiles.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verification evidence required: verify college email or upload an ID document.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (!_consentAgreed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please accept the consent checkbox to verify your identity.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -156,18 +294,39 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
           ? 'ASSISTANT'
           : 'PROFESSOR';
 
-      await ApiClient.applyEducatorApplication(
+      final primaryFile = _selectedFiles.isNotEmpty ? _selectedFiles.first : null;
+      final appRes = await ApiClient.applyEducatorApplication(
         accessToken: token,
         requestedRole: requestedRole,
         dateOfBirth: dobStr,
         institutionName: _institutionController.text.trim(),
+        institutionId: _selectedInstitutionId,
+        departmentId: _selectedDepartmentId,
         designation: _selectedDesignation,
         subjectExpertise: _subjectController.text.trim(),
         bio: _bioController.text.trim(),
         supervisorEmail: _requiresSupervisor
             ? _supervisorEmailController.text.trim()
             : null,
+        consent: _consentAgreed,
+        documentType: _selectedDocType,
+        documentBytes: primaryFile?.bytes,
+        documentFilename: primaryFile?.name,
       );
+
+      final appId = appRes['id']?.toString();
+      if (appId != null && _selectedFiles.length > 1) {
+        final secondFile = _selectedFiles[1];
+        if (secondFile.bytes != null) {
+          await ApiClient.uploadEducatorDocument(
+            accessToken: token,
+            applicationId: appId,
+            fileBytes: secondFile.bytes!,
+            filename: secondFile.name,
+            documentType: _selectedDocType,
+          );
+        }
+      }
 
       if (!mounted) return;
 
@@ -220,6 +379,43 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
       );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _handleProvideInfo() async {
+    final appId = _existingApplication?['id']?.toString();
+    if (appId == null) return;
+    setState(() => _isSubmittingInfo = true);
+    try {
+      final token = await TokenStorage.getAccessToken();
+      if (token == null || token.isEmpty) return;
+      final file = _selectedFiles.isNotEmpty ? _selectedFiles.first : null;
+      await ApiClient.provideMoreEducatorInfo(
+        accessToken: token,
+        applicationId: appId,
+        message: _provideInfoController.text.trim(),
+        fileBytes: file?.bytes,
+        filename: file?.name,
+        documentType: _selectedDocType,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Information submitted! Application status is now PENDING.'),
+          backgroundColor: Color(0xFF10B981),
+        ),
+      );
+      _loadUserProfile();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Submission failed: ${e.toString().replaceAll('Exception: ', '')}'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmittingInfo = false);
     }
   }
 
@@ -307,6 +503,96 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
                       ),
                     ),
                     const SizedBox(height: 24),
+
+                    // Needs Info Action Banner
+                    if (_existingApplication != null && _existingApplication?['status'] == 'NEEDS_INFO') ...[
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFFDE68A), width: 1.5),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: const [
+                                Icon(Icons.info_outline, color: Color(0xFFD97706), size: 22),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Action Needed: Additional Info Requested',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _existingApplication?['admin_feedback'] ?? 'Please provide the requested details or updated documentation.',
+                              style: const TextStyle(fontSize: 13, color: Color(0xFF78350F), height: 1.4),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _provideInfoController,
+                              maxLines: 2,
+                              decoration: InputDecoration(
+                                hintText: 'Type your reply or explanation here...',
+                                filled: true,
+                                fillColor: Colors.white,
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _isPickingFile ? null : _pickDocumentFile,
+                                  icon: const Icon(Icons.upload_file, size: 16),
+                                  label: Text(_selectedFiles.isEmpty ? 'Attach Document' : 'Change Document (${_selectedFiles.length})'),
+                                ),
+                                const Spacer(),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD97706)),
+                                  onPressed: _isSubmittingInfo ? null : _handleProvideInfo,
+                                  child: _isSubmittingInfo
+                                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                      : const Text('Submit Info'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                    ] else if (_existingApplication != null && _existingApplication?['status'] == 'PENDING') ...[
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.blue.shade50,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.blue.shade200),
+                        ),
+                        child: Row(
+                          children: const [
+                            Icon(Icons.hourglass_empty, color: Colors.blue),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'You already have an educator application pending admin review.',
+                                style: TextStyle(color: Colors.blue, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                    ],
 
                     // Institution Name Field
                     _buildLabel('Institution / University *'),
@@ -422,17 +708,20 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
                             children: [
                               const Icon(Icons.cake_outlined, color: Colors.purple, size: 20),
                               const SizedBox(width: 12),
-                              Text(
-                                _selectedDob != null
-                                    ? '${_selectedDob!.year}-${_selectedDob!.month.toString().padLeft(2, '0')}-${_selectedDob!.day.toString().padLeft(2, '0')} (Age: $age)'
-                                    : 'Select Date of Birth (Required)',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: _selectedDob != null ? const Color(0xFF1E293B) : Colors.grey.shade600,
-                                  fontWeight: _selectedDob != null ? FontWeight.w600 : FontWeight.normal,
+                              Expanded(
+                                child: Text(
+                                  _selectedDob != null
+                                      ? '${_selectedDob!.year}-${_selectedDob!.month.toString().padLeft(2, '0')}-${_selectedDob!.day.toString().padLeft(2, '0')} (Age: $age)'
+                                      : 'Select Date of Birth (Required)',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: _selectedDob != null ? const Color(0xFF1E293B) : Colors.grey.shade600,
+                                    fontWeight: _selectedDob != null ? FontWeight.w600 : FontWeight.normal,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              const Spacer(),
+                              const SizedBox(width: 8),
                               const Icon(Icons.calendar_month_rounded, size: 18, color: Colors.purple),
                             ],
                           ),
@@ -489,6 +778,7 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
                     _buildLabel('Designation / Academic Role *'),
                     DropdownButtonFormField<String>(
                       initialValue: _selectedDesignation,
+                      isExpanded: true,
                       decoration: _inputDecoration(
                         hint: 'Select designation',
                         prefixIcon: Icons.badge_outlined,
@@ -583,15 +873,228 @@ class _BecomeEducatorPageState extends State<BecomeEducatorPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 24),
+
+                    // Verification Evidence section
+                    const Divider(height: 36),
+                    Row(
+                      children: [
+                        Icon(Icons.badge_outlined, color: Colors.purple.shade700, size: 22),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Verification Evidence *',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    if (_hasVerifiedCollegeEmail) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Institution email verified: ${_userInstitution?['college_email'] ?? ''}. Document upload is optional.',
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF065F46), fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+
+                    // Privacy notice banner
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.blue.shade200),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.shield_outlined, color: Colors.blue.shade700, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Recommended: Upload your Faculty ID Card or verify your institution email. Masked Aadhaar (only last 4 digits visible) is also accepted. Stored in encrypted storage and deleted 30 days after review.',
+                              style: TextStyle(fontSize: 12, color: Colors.blue.shade900, height: 1.4),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Document Type Dropdown
+                    _buildLabel('Document Type *'),
+                    DropdownButtonFormField<String>(
+                      initialValue: _selectedDocType,
+                      isExpanded: true,
+                      decoration: _inputDecoration(
+                        hint: 'Select Document Type',
+                        prefixIcon: Icons.document_scanner_rounded,
+                      ),
+                      items: _documentTypeLabels.entries.map((entry) {
+                        return DropdownMenuItem<String>(
+                          value: entry.key,
+                          child: Text(
+                            entry.value,
+                            style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedDocType = val);
+                      },
+                    ),
+                    const SizedBox(height: 14),
+
+                    // File upload button & chip area
+                    _buildLabel('Attach ID Document (Max 2 files, up to 5 MB each) *'),
+                    if (_selectedFiles.isNotEmpty) ...[
+                      Column(
+                        children: _selectedFiles.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final file = entry.value;
+                          final isPdf = file.extension?.toLowerCase() == 'pdf';
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.purple.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.purple.shade200),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded,
+                                  color: isPdf ? Colors.red.shade700 : Colors.purple.shade700,
+                                  size: 24,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        file.name,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        _formatFileSize(file.size),
+                                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 18, color: Colors.red),
+                                  tooltip: 'Remove',
+                                  onPressed: () => _removeDocumentFile(idx),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+
+                    if (_selectedFiles.length < 2)
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _isPickingFile ? null : _pickDocumentFile,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.purple.shade700,
+                            side: BorderSide(color: Colors.purple.shade300),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: _isPickingFile
+                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.upload_file_rounded, size: 20),
+                          label: Text(
+                            _selectedFiles.isEmpty ? 'Choose File (JPEG, PNG, PDF)' : 'Add Another File (Max 2)',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+
+                    if (_fileError != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _fileError!,
+                        style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                      ),
+                    ],
+
+                    const SizedBox(height: 14),
+
+                    // Consent Checkbox
+                    InkWell(
+                      onTap: () => setState(() => _consentAgreed = !_consentAgreed),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Checkbox(
+                                value: _consentAgreed,
+                                activeColor: Colors.purple.shade700,
+                                onChanged: (val) => setState(() => _consentAgreed = val ?? false),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'I consent to AlgoVerse admins viewing this document only to verify my educator application.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey.shade800,
+                                  height: 1.3,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 28),
 
                     // Submit Button
                     SizedBox(
                       height: 52,
                       child: FilledButton.icon(
-                        onPressed: _isSubmitting ? null : _submit,
+                        onPressed: _canSubmit ? _submit : null,
                         style: FilledButton.styleFrom(
                           backgroundColor: Colors.purple.shade700,
+                          disabledBackgroundColor: Colors.grey.shade300,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),

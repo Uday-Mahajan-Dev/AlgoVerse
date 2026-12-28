@@ -276,6 +276,25 @@ class SocialAuthService:
             except Exception:
                 pass  # Ignore duplicate provider link if already present
 
+        if getattr(user, "status", None) == "BANNED":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Account banned: {user.ban_reason or 'Violation of platform terms.'}",
+            )
+
+        if getattr(user, "status", None) == "SUSPENDED":
+            now = datetime.now(timezone.utc)
+            if user.suspended_until and user.suspended_until <= now:
+                user.status = "ACTIVE"
+                user.suspended_until = None
+                db.commit()
+            else:
+                until_str = f" until {user.suspended_until.strftime('%Y-%m-%d %H:%M UTC')}" if user.suspended_until else ""
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Account suspended{until_str}: {user.suspension_reason or 'Under administrative review.'}",
+                )
+
         access_token = create_access_token(
             subject=str(user.id),
         )

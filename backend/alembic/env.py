@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -8,7 +9,15 @@ from app.db.base import Base
 
 config = context.config
 
-config.set_main_option("sqlalchemy.url", settings.alembic_url)
+test_db_url = os.environ.get("TEST_DATABASE_URL")
+if test_db_url:
+    target_url = test_db_url
+elif os.environ.get("ALEMBIC_DATABASE_URL"):
+    target_url = os.environ.get("ALEMBIC_DATABASE_URL")
+else:
+    target_url = settings.alembic_url
+
+config.set_main_option("sqlalchemy.url", target_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

@@ -58,11 +58,14 @@ class Judge0Executor(BaseCodeExecutor):
         - compile script: javac -encoding UTF-8 <ClassName>.java
         - run script with JVM metaspace flags to prevent startup memory reservation crash
         """
-        compile_script = f"#!/bin/bash\njavac -encoding UTF-8 {class_name}.java\n"
+        compile_script = (
+            f"#!/bin/bash\n"
+            f"javac -J-XX:CompressedClassSpaceSize=64m -J-XX:MaxMetaspaceSize=128m -J-XX:+UseSerialGC -J-Xmx128m -encoding UTF-8 {class_name}.java\n"
+        )
         run_script = (
             f"#!/bin/bash\n"
             f"java -XX:+UseSerialGC -XX:-UseCompressedClassPointers "
-            f"-XX:MaxMetaspaceSize=128m -Xss64m -Xmx256m -Xshare:off {class_name}\n"
+            f"-XX:MaxMetaspaceSize=64m -Xss1m -Xmx128m -Xshare:off {class_name}\n"
         )
 
         buf = io.BytesIO()
@@ -96,8 +99,10 @@ class Judge0Executor(BaseCodeExecutor):
         if lang_key not in self.LANGUAGE_IDS:
             return None, lang_key
 
-        min_mem_kb = 512000 if lang_key == "java" else 128000
+        min_mem_kb = 768000 if lang_key == "java" else 128000
         mem_limit = max(min_mem_kb, memory_limit_mb * 1024)
+        if lang_key == "java":
+            mem_limit = 768000
 
         if lang_key == "java":
             class_name = self.detect_java_class_name(source_code)

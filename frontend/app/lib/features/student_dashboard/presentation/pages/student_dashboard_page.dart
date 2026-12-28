@@ -18,6 +18,7 @@ import '../../../teachers/domain/entities/teacher_entity.dart';
 import '../../../teachers/presentation/providers/teacher_provider.dart';
 import '../../domain/entities/student_dashboard_entity.dart';
 import '../providers/student_dashboard_provider.dart';
+import '../widgets/explore_algoverse_section.dart';
 
 class StudentDashboardPage extends ConsumerStatefulWidget {
   const StudentDashboardPage({super.key});
@@ -146,6 +147,9 @@ class _StudentDashboardPageState extends ConsumerState<StudentDashboardPage> {
 
                   MentorSection(myTeacherAsync: myTeacherAsync),
                   const SizedBox(height: 24),
+
+                  const ExploreAlgoVerseSection(),
+                  const SizedBox(height: 28),
 
                   // Live Quiz Arena Card
                   Card(

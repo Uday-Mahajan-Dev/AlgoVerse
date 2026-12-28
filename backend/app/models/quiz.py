@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,9 +30,28 @@ class Quiz(BaseModel):
     visibility: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="CLASS_ONLY",
+        default="CLASSROOM",
         index=True,
-    )  # "CLASS_ONLY" or "PUBLIC"
+    )  # "CLASSROOM", "INSTITUTION", or "PUBLIC"
+
+    institution_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("institutions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    is_hidden: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+    )
+
+    is_published: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+    )
 
     time_per_question_seconds: Mapped[int] = mapped_column(
         Integer,

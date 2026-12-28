@@ -14,6 +14,7 @@ class LessonResponse(BaseModel):
     order_index: int = 0
     estimated_minutes: int = 10
     is_completed: bool = False
+    recommended_prerequisites: list[Any] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -22,6 +23,9 @@ class ModuleResponse(BaseModel):
     id: UUID
     title: str
     order_index: int = 0
+    level: int = 1
+    level_title: str | None = None
+    recommended_prerequisites: list[Any] = Field(default_factory=list)
     lessons: list[LessonResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
@@ -32,11 +36,16 @@ class CourseListResponse(BaseModel):
     title: str
     slug: str
     description: str
-    thumbnail_url: str | None = None
+    summary: str | None = None
     difficulty: str
+    difficulty_range: str | None = None
     topic_category: str
+    thumbnail_url: str | None = None
+    display_order: int = 0
+    icon: str | None = None
     module_count: int = 0
     total_lessons: int = 0
+    level_count: int = 1
     enrollment_count: int = 0
     is_enrolled: bool = False
 
@@ -48,12 +57,17 @@ class CourseDetailResponse(BaseModel):
     title: str
     slug: str
     description: str
-    thumbnail_url: str | None = None
+    summary: str | None = None
     difficulty: str
+    difficulty_range: str | None = None
     topic_category: str
+    thumbnail_url: str | None = None
+    display_order: int = 0
+    icon: str | None = None
     is_published: bool
     module_count: int = 0
     total_lessons: int = 0
+    level_count: int = 1
     completed_lessons: int = 0
     completion_percentage: float = 0.0
     enrollment_count: int = 0

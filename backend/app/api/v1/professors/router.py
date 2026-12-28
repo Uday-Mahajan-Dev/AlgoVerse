@@ -40,6 +40,11 @@ def list_professors(
     response_model=ProfessorRatingsSummary,
     summary="Rate an educator (only approved mentees allowed)",
 )
+@router.post(
+    "/{teacher_id}/ratings",
+    response_model=ProfessorRatingsSummary,
+    include_in_schema=False,
+)
 def rate_professor(
     teacher_id: UUID,
     data: ProfessorRatingCreate,

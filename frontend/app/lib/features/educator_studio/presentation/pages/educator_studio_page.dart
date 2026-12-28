@@ -25,7 +25,10 @@ class _EducatorStudioPageState extends ConsumerState<EducatorStudioPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadData();
   }
 
@@ -35,9 +38,39 @@ class _EducatorStudioPageState extends ConsumerState<EducatorStudioPage>
     super.dispose();
   }
 
+  bool _isLoadingReach = true;
+  String? _reachError;
+  Map<String, dynamic> _reachData = {};
+
   Future<void> _loadData() async {
     _loadProblems();
     _loadQuizzes();
+    _loadPublicReach();
+  }
+
+  Future<void> _loadPublicReach() async {
+    setState(() {
+      _isLoadingReach = true;
+      _reachError = null;
+    });
+    try {
+      final token = await TokenStorage.getAccessToken();
+      if (token == null) throw Exception('Authentication required');
+      final res = await ApiClient.getTeacherPublicReach(accessToken: token);
+      if (mounted) {
+        setState(() {
+          _reachData = res;
+          _isLoadingReach = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _reachError = e.toString().replaceAll('Exception: ', '');
+          _isLoadingReach = false;
+        });
+      }
+    }
   }
 
   Future<void> _loadProblems() async {
@@ -172,6 +205,10 @@ class _EducatorStudioPageState extends ConsumerState<EducatorStudioPage>
               icon: Icon(Icons.quiz_rounded),
               text: 'Live Quizzes',
             ),
+            Tab(
+              icon: Icon(Icons.public_rounded),
+              text: 'Public Reach',
+            ),
           ],
         ),
       ),
@@ -180,9 +217,10 @@ class _EducatorStudioPageState extends ConsumerState<EducatorStudioPage>
         children: [
           _buildProblemsTab(theme),
           _buildQuizzesTab(theme),
+          _buildPublicReachTab(theme),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: _tabController.index == 2 ? null : FloatingActionButton.extended(
         onPressed: () {
           if (_tabController.index == 0) {
             _openCreateProblemDialog();
@@ -602,7 +640,247 @@ class _EducatorStudioPageState extends ConsumerState<EducatorStudioPage>
       ),
     );
   }
+
+Widget _buildPublicReachTab(ThemeData theme) {
+    if (_isLoadingReach) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_reachError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.error_outline_rounded, size: 48, color: Colors.red.shade400),
+              const SizedBox(height: 12),
+              Text(_reachError!, style: TextStyle(color: Colors.red.shade700), textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: _loadPublicReach, child: const Text('Retry')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final uniqueLearners = _reachData['unique_learners'] ?? 0;
+    final totalAttempts = _reachData['total_attempts'] ?? 0;
+    final totalSolves = _reachData['total_solves'] ?? 0;
+    final problems = (_reachData['problems'] as List?) ?? [];
+    final quizzes = (_reachData['quizzes'] as List?) ?? [];
+
+    return RefreshIndicator(
+      onRefresh: _loadPublicReach,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // Banner
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.purple.shade700, Colors.indigo.shade800],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.public_rounded, color: Colors.white, size: 30),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Global Impact & Reach',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'Learners who discovered and solved your public challenges outside your enrolled classroom.',
+                        style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 3 KPI cards
+          Row(
+            children: [
+              Expanded(
+                child: _buildReachKpiCard('Unique Learners', '$uniqueLearners', Icons.people_outline_rounded, Colors.blue),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildReachKpiCard('Total Solves', '$totalSolves', Icons.check_circle_outline_rounded, Colors.green),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildReachKpiCard('Total Attempts', '$totalAttempts', Icons.fitness_center_rounded, Colors.purple),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Public Problems Section
+          Row(
+            children: [
+              Icon(Icons.code_rounded, size: 18, color: Colors.purple.shade700),
+              const SizedBox(width: 8),
+              const Text('Public Challenges Breakdown', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (problems.isEmpty)
+            Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.grey.shade200)),
+              child: const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(
+                  child: Text('No public problems published yet. Publish a challenge to expand your reach!', style: TextStyle(color: Colors.grey, fontSize: 13)),
+                ),
+              ),
+            )
+          else
+            ...problems.map((p) {
+              final title = p['title']?.toString() ?? 'Challenge';
+              final pSolves = p['total_solves'] ?? 0;
+              final pAttempts = p['total_attempts'] ?? 0;
+              final pLearners = p['unique_learners'] ?? 0;
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.grey.shade200)),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text('$pLearners unique external learners reached', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                          ],
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(6)),
+                            child: Text('$pSolves Solves', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green.shade800)),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(color: Colors.purple.shade50, borderRadius: BorderRadius.circular(6)),
+                            child: Text('$pAttempts Tries', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.purple.shade800)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+
+          const SizedBox(height: 20),
+
+          // Public Quizzes Section
+          Row(
+            children: [
+              Icon(Icons.quiz_rounded, size: 18, color: Colors.amber.shade800),
+              const SizedBox(width: 8),
+              const Text('Public Quizzes Breakdown', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (quizzes.isEmpty)
+            Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.grey.shade200)),
+              child: const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(
+                  child: Text('No public quizzes published yet.', style: TextStyle(color: Colors.grey, fontSize: 13)),
+                ),
+              ),
+            )
+          else
+            ...quizzes.map((q) {
+              final title = q['title']?.toString() ?? 'Quiz';
+              final qAttempts = q['total_attempts'] ?? 0;
+              final qLearners = q['unique_learners'] ?? 0;
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.amber.shade200)),
+                color: Colors.amber.shade50.withValues(alpha: 0.3),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text('$qLearners unique learners • $qAttempts attempts', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReachKpiCard(String label, String value, IconData icon, MaterialColor color) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.shade100),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: color.shade700),
+          const SizedBox(height: 8),
+          Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color.shade900)),
+          const SizedBox(height: 2),
+          Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade600), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ),
+    );
+  }
 }
+
 
 // ============================================================
 // CREATE PROBLEM DIALOG
@@ -636,8 +914,24 @@ class _CreateProblemDialogState extends State<_CreateProblemDialog> {
   final _javaCodeController = TextEditingController();
   final _cppCodeController = TextEditingController();
 
-  String _visibility = 'CLASS_ONLY';
+  String _visibility = 'CLASSROOM';
   bool _isSubmitting = false;
+  List<dynamic> _myTeams = [];
+  final Set<String> _selectedTeamIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTeacherTeams();
+  }
+
+  Future<void> _loadTeacherTeams() async {
+    try {
+      final token = await TokenStorage.getAccessToken();
+      final teams = await ApiClient.getMyTeams(accessToken: token);
+      if (mounted) setState(() => _myTeams = teams);
+    } catch (_) {}
+  }
 
   final List<Map<String, dynamic>> _testCases = [
     {'input': '1 2', 'expected': '3', 'is_hidden': true, 'explanation': ''},
@@ -828,6 +1122,7 @@ class _CreateProblemDialogState extends State<_CreateProblemDialog> {
         starterCodeCpp: cppCode,
         testCases: _testCases,
         visibility: _visibility,
+        notifyTeamIds: _selectedTeamIds.isNotEmpty ? _selectedTeamIds.toList() : null,
       );
 
       if (!mounted) return;
@@ -963,23 +1258,55 @@ class _CreateProblemDialogState extends State<_CreateProblemDialog> {
                         initialValue: _visibility,
                         isExpanded: true,
                         decoration: const InputDecoration(
-                          labelText: 'Visibility *',
+                          labelText: 'Audience & Visibility *',
                           border: OutlineInputBorder(),
                         ),
                         items: const [
                           DropdownMenuItem(
-                            value: 'CLASS_ONLY',
-                            child: Text('Class Only (My Students)', overflow: TextOverflow.ellipsis),
+                            value: 'CLASSROOM',
+                            child: Text('Classroom (Enrolled Mentees Only)', overflow: TextOverflow.ellipsis),
+                          ),
+                          DropdownMenuItem(
+                            value: 'INSTITUTION',
+                            child: Text('My Institution (Campus Community)', overflow: TextOverflow.ellipsis),
                           ),
                           DropdownMenuItem(
                             value: 'PUBLIC',
-                            child: Text('Public (AlgoVerse Community)', overflow: TextOverflow.ellipsis),
+                            child: Text('Public (All AlgoVerse Students)', overflow: TextOverflow.ellipsis),
                           ),
                         ],
                         onChanged: (v) {
                           if (v != null) setState(() => _visibility = v);
                         },
                       ),
+                      if (_myTeams.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text('Notify Cohort Teams (Optional):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: _myTeams.map((t) {
+                            final tid = t['id']?.toString() ?? '';
+                            final tname = t['name']?.toString() ?? 'Team';
+                            final isSel = _selectedTeamIds.contains(tid);
+                            return FilterChip(
+                              label: Text(tname, style: TextStyle(fontSize: 11, color: isSel ? Colors.white : Colors.black87)),
+                              selected: isSel,
+                              selectedColor: Colors.purple.shade700,
+                              onSelected: (val) {
+                                setState(() {
+                                  if (val) {
+                                    _selectedTeamIds.add(tid);
+                                  } else {
+                                    _selectedTeamIds.remove(tid);
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ],
                       const SizedBox(height: 20),
 
                       // Single Code Editor + Auto-Generate Templates Section
@@ -1380,27 +1707,45 @@ class _CreateProblemDialogState extends State<_CreateProblemDialog> {
 // CREATE QUIZ DIALOG
 // ============================================================
 
-class _CreateQuizDialog extends StatefulWidget {
+class CreateQuizDialog extends StatefulWidget {
   final VoidCallback onCreated;
 
-  const _CreateQuizDialog({required this.onCreated});
+  const CreateQuizDialog({super.key, required this.onCreated});
 
   @override
-  State<_CreateQuizDialog> createState() => _CreateQuizDialogState();
+  State<CreateQuizDialog> createState() => _CreateQuizDialogState();
 }
 
-class _CreateQuizDialogState extends State<_CreateQuizDialog> {
+typedef _CreateQuizDialog = CreateQuizDialog;
+
+class _CreateQuizDialogState extends State<CreateQuizDialog> {
   final _formKey = GlobalKey<FormState>();
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
   final _timeLimitController = TextEditingController();
   final _minMultiplierController = TextEditingController(text: '0.5');
   final _decayController = TextEditingController(text: '0.5');
-  String _visibility = 'CLASS_ONLY';
+  String _visibility = 'CLASSROOM';
   String _scoringMode = 'FLAT';
   int _timePerQuestion = 30;
   bool _showAdvancedScoring = false;
   bool _isSubmitting = false;
+  List<dynamic> _myTeams = [];
+  final Set<String> _selectedTeamIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTeacherTeams();
+  }
+
+  Future<void> _loadTeacherTeams() async {
+    try {
+      final token = await TokenStorage.getAccessToken();
+      final teams = await ApiClient.getMyTeams(accessToken: token);
+      if (mounted) setState(() => _myTeams = teams);
+    } catch (_) {}
+  }
 
   final List<Map<String, dynamic>> _questions = [
     {
@@ -1478,6 +1823,7 @@ class _CreateQuizDialogState extends State<_CreateQuizDialog> {
         timeLimitSeconds: timeLimit,
         minMultiplier: minMultiplier,
         decay: decay,
+        notifyTeamIds: _selectedTeamIds.isNotEmpty ? _selectedTeamIds.toList() : null,
         questions: _questions,
       );
 
@@ -1578,17 +1924,21 @@ class _CreateQuizDialogState extends State<_CreateQuizDialog> {
                             initialValue: _visibility,
                             isExpanded: true,
                             decoration: const InputDecoration(
-                              labelText: 'Visibility *',
+                              labelText: 'Audience & Visibility *',
                               border: OutlineInputBorder(),
                             ),
                             items: const [
                               DropdownMenuItem(
-                                value: 'CLASS_ONLY',
-                                child: Text('Class Only (My Students)', overflow: TextOverflow.ellipsis),
+                                value: 'CLASSROOM',
+                                child: Text('Classroom (My Students)', maxLines: 1, overflow: TextOverflow.ellipsis),
+                              ),
+                              DropdownMenuItem(
+                                value: 'INSTITUTION',
+                                child: Text('Institution (Campus Community)', maxLines: 1, overflow: TextOverflow.ellipsis),
                               ),
                               DropdownMenuItem(
                                 value: 'PUBLIC',
-                                child: Text('Public (Global Leaderboard)', overflow: TextOverflow.ellipsis),
+                                child: Text('Public (Global Leaderboard)', maxLines: 1, overflow: TextOverflow.ellipsis),
                               ),
                             ],
                             onChanged: (v) {
@@ -1617,20 +1967,65 @@ class _CreateQuizDialogState extends State<_CreateQuizDialog> {
                             ],
                           );
 
+                          Widget notifyChips = const SizedBox.shrink();
+                          if (_myTeams.isNotEmpty) {
+                            notifyChips = Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Notify Cohort Teams (Optional):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: _myTeams.map((t) {
+                                      final tid = t['id']?.toString() ?? '';
+                                      final tname = t['name']?.toString() ?? 'Team';
+                                      final isSel = _selectedTeamIds.contains(tid);
+                                      return FilterChip(
+                                        label: Text(tname, style: TextStyle(fontSize: 11, color: isSel ? Colors.white : Colors.black87)),
+                                        selected: isSel,
+                                        selectedColor: Colors.amber.shade800,
+                                        onSelected: (val) {
+                                          setState(() {
+                                            if (val) {
+                                              _selectedTeamIds.add(tid);
+                                            } else {
+                                              _selectedTeamIds.remove(tid);
+                                            }
+                                          });
+                                        },
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+
                           if (isNarrow) {
                             return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 visibilityDropdown,
                                 const SizedBox(height: 16),
                                 timeSlider,
+                                notifyChips,
                               ],
                             );
                           } else {
-                            return Row(
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(child: visibilityDropdown),
-                                const SizedBox(width: 16),
-                                Expanded(child: timeSlider),
+                                Row(
+                                  children: [
+                                    Expanded(child: visibilityDropdown),
+                                    const SizedBox(width: 16),
+                                    Expanded(child: timeSlider),
+                                  ],
+                                ),
+                                notifyChips,
                               ],
                             );
                           }
@@ -1661,20 +2056,47 @@ class _CreateQuizDialogState extends State<_CreateQuizDialog> {
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               initialValue: _scoringMode,
-                              decoration: const InputDecoration(
+                              isExpanded: true,
+                              decoration: InputDecoration(
                                 labelText: 'Scoring Mode',
-                                border: OutlineInputBorder(),
+                                helperText: _scoringMode == 'TIME_MULTIPLIER'
+                                    ? 'Faster answers earn more points with multiplier decay'
+                                    : 'Flat score: 100 points per correct answer regardless of speed',
+                                helperMaxLines: 2,
+                                border: const OutlineInputBorder(),
                                 filled: true,
                                 fillColor: Colors.white,
                               ),
+                              selectedItemBuilder: (context) {
+                                return const [
+                                  Text(
+                                    'Flat score (100 pts each)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    'Time multiplier (faster = more points)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ];
+                              },
                               items: const [
                                 DropdownMenuItem(
                                   value: 'FLAT',
-                                  child: Text('Flat Score (100 pts per correct answer)'),
+                                  child: Text(
+                                    'Flat score (100 pts each)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                                 DropdownMenuItem(
                                   value: 'TIME_MULTIPLIER',
-                                  child: Text('Time-Based Multiplier (Faster submit = higher score)'),
+                                  child: Text(
+                                    'Time multiplier (faster = more points)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               ],
                               onChanged: (v) {
@@ -1758,14 +2180,14 @@ class _CreateQuizDialogState extends State<_CreateQuizDialog> {
                             child: Text(
                               'Questions & 4 Color Options',
                               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           TextButton.icon(
                             onPressed: _addQuestion,
                             icon: const Icon(Icons.add, size: 18),
-                            label: const Text('Add Question'),
+                            label: const Text('+ Add Question'),
                           ),
                         ],
                       ),

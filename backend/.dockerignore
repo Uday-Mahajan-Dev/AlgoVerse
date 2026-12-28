@@ -5,3 +5,4 @@ __pycache__
 tests
 .pytest_cache
 alembic/versions/__pycache__
+judge0.conf

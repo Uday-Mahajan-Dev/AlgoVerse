@@ -1,10 +1,13 @@
+from datetime import datetime
 import uuid
 
 from sqlalchemy import (
     Boolean,
     Date,
+    DateTime,
     ForeignKey,
     String,
+    Text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -110,6 +113,29 @@ class User(BaseModel):
         Boolean,
         default=False,
         nullable=False,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="ACTIVE",
+        server_default="ACTIVE",
+        nullable=False,
+        index=True,
+    )  # "ACTIVE" | "SUSPENDED" | "BANNED"
+
+    suspended_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    suspension_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    ban_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
 
     role_id: Mapped[uuid.UUID] = mapped_column(

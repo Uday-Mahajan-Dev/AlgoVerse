@@ -14,15 +14,20 @@ from app.models.lesson import Lesson
 from app.models.lesson_completion import LessonCompletion
 from app.models.problem import Problem
 from app.models.quiz import Quiz
+from app.models.quiz_attempt import QuizAttempt
 from app.models.student_lesson_activity import StudentLessonActivity
 from app.models.student_teacher import StudentTeacher
 from app.models.submission import Submission
 from app.models.teacher_profile import TeacherProfile
 from app.models.user import User
+from app.models.quiz_attempt import QuizAttempt
 from app.schemas.teacher_analytics import (
     AssignmentResponse,
     BottleneckLessonResponse,
     ConceptPerformanceResponse,
+    PublicReachProblemItem,
+    PublicReachQuizItem,
+    PublicReachResponse,
     RecentActivityItem,
     StudentProgressResponse,
     TeacherOverviewResponse,
@@ -411,6 +416,95 @@ class TeacherAnalyticsService:
         # Sort active first, then highest completion
         result.sort(key=lambda s: (s.status != "active", -s.overall_completion_pct))
         return result
+
+    @classmethod
+    def get_public_reach(cls, db: Session, teacher_id: UUID) -> PublicReachResponse:
+        """
+        Compute Public Reach statistics for a faculty's PUBLIC problems and quizzes.
+        Crucial requirement: Learners who are approved mentees (StudentTeacher) are EXCLUDED
+        so that public reach strictly measures discovery by the wider AlgoVerse community.
+        """
+        # 1. Fetch mentee student IDs to exclude
+        mentee_ids = set(
+            db.scalars(
+                select(StudentTeacher.student_id).where(StudentTeacher.teacher_id == teacher_id)
+            ).all()
+        )
+
+        # 2. Public Problems authored by this teacher
+        public_problems = db.scalars(
+            select(CustomProblem).where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.visibility == "PUBLIC",
+                CustomProblem.is_published.is_(True),
+            )
+        ).all()
+
+        all_unique_learners = set()
+        total_attempts = 0
+        total_solves = 0
+        problem_items = []
+
+        for p in public_problems:
+            query = select(Submission).where(Submission.problem_id == p.id)
+            if mentee_ids:
+                query = query.where(Submission.student_id.not_in(mentee_ids))
+            subs = db.scalars(query).all()
+
+            p_attempts = len(subs)
+            p_solves = sum(1 for s in subs if s.verdict == "AC")
+            p_learners = {s.student_id for s in subs}
+
+            total_attempts += p_attempts
+            total_solves += p_solves
+            all_unique_learners.update(p_learners)
+
+            problem_items.append(
+                PublicReachProblemItem(
+                    id=p.id,
+                    title=p.title,
+                    total_attempts=p_attempts,
+                    total_solves=p_solves,
+                    unique_learners=len(p_learners),
+                )
+            )
+
+        # 3. Public Quizzes authored by this teacher
+        public_quizzes = db.scalars(
+            select(Quiz).where(
+                Quiz.teacher_id == teacher_id,
+                Quiz.visibility == "PUBLIC",
+                Quiz.is_published.is_(True),
+            )
+        ).all()
+
+        quiz_items = []
+        for q in public_quizzes:
+            query = select(QuizAttempt).where(QuizAttempt.quiz_id == q.id)
+            if mentee_ids:
+                query = query.where(QuizAttempt.student_id.not_in(mentee_ids))
+            attempts = db.scalars(query).all()
+
+            q_attempts = len(attempts)
+            q_learners = {a.student_id for a in attempts}
+            all_unique_learners.update(q_learners)
+
+            quiz_items.append(
+                PublicReachQuizItem(
+                    id=q.id,
+                    title=q.title,
+                    total_attempts=q_attempts,
+                    unique_learners=len(q_learners),
+                )
+            )
+
+        return PublicReachResponse(
+            total_attempts=total_attempts,
+            total_solves=total_solves,
+            unique_learners=len(all_unique_learners),
+            problems=problem_items,
+            quizzes=quiz_items,
+        )
 
     @classmethod
     def get_bottleneck_lessons(
@@ -931,6 +1025,95 @@ class TeacherAnalyticsService:
         return result
 
     @classmethod
+    def get_public_reach(cls, db: Session, teacher_id: UUID) -> PublicReachResponse:
+        """
+        Compute Public Reach statistics for a faculty's PUBLIC problems and quizzes.
+        Crucial requirement: Learners who are approved mentees (StudentTeacher) are EXCLUDED
+        so that public reach strictly measures discovery by the wider AlgoVerse community.
+        """
+        # 1. Fetch mentee student IDs to exclude
+        mentee_ids = set(
+            db.scalars(
+                select(StudentTeacher.student_id).where(StudentTeacher.teacher_id == teacher_id)
+            ).all()
+        )
+
+        # 2. Public Problems authored by this teacher
+        public_problems = db.scalars(
+            select(CustomProblem).where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.visibility == "PUBLIC",
+                CustomProblem.is_published.is_(True),
+            )
+        ).all()
+
+        all_unique_learners = set()
+        total_attempts = 0
+        total_solves = 0
+        problem_items = []
+
+        for p in public_problems:
+            query = select(Submission).where(Submission.problem_id == p.id)
+            if mentee_ids:
+                query = query.where(Submission.student_id.not_in(mentee_ids))
+            subs = db.scalars(query).all()
+
+            p_attempts = len(subs)
+            p_solves = sum(1 for s in subs if s.verdict == "AC")
+            p_learners = {s.student_id for s in subs}
+
+            total_attempts += p_attempts
+            total_solves += p_solves
+            all_unique_learners.update(p_learners)
+
+            problem_items.append(
+                PublicReachProblemItem(
+                    id=p.id,
+                    title=p.title,
+                    total_attempts=p_attempts,
+                    total_solves=p_solves,
+                    unique_learners=len(p_learners),
+                )
+            )
+
+        # 3. Public Quizzes authored by this teacher
+        public_quizzes = db.scalars(
+            select(Quiz).where(
+                Quiz.teacher_id == teacher_id,
+                Quiz.visibility == "PUBLIC",
+                Quiz.is_published.is_(True),
+            )
+        ).all()
+
+        quiz_items = []
+        for q in public_quizzes:
+            query = select(QuizAttempt).where(QuizAttempt.quiz_id == q.id)
+            if mentee_ids:
+                query = query.where(QuizAttempt.student_id.not_in(mentee_ids))
+            attempts = db.scalars(query).all()
+
+            q_attempts = len(attempts)
+            q_learners = {a.student_id for a in attempts}
+            all_unique_learners.update(q_learners)
+
+            quiz_items.append(
+                PublicReachQuizItem(
+                    id=q.id,
+                    title=q.title,
+                    total_attempts=q_attempts,
+                    unique_learners=len(q_learners),
+                )
+            )
+
+        return PublicReachResponse(
+            total_attempts=total_attempts,
+            total_solves=total_solves,
+            unique_learners=len(all_unique_learners),
+            problems=problem_items,
+            quizzes=quiz_items,
+        )
+
+    @classmethod
     def get_student_assignments(
         cls,
         db: Session,
@@ -1030,3 +1213,178 @@ class TeacherAnalyticsService:
             )
 
         return result
+
+    @classmethod
+    def get_public_reach(cls, db: Session, teacher_id: UUID) -> PublicReachResponse:
+        """
+        Compute Public Reach statistics for a faculty's PUBLIC problems and quizzes.
+        Crucial requirement: Learners who are approved mentees (StudentTeacher) are EXCLUDED
+        so that public reach strictly measures discovery by the wider AlgoVerse community.
+        """
+        mentee_ids = set(
+            db.scalars(
+                select(StudentTeacher.student_id).where(StudentTeacher.teacher_id == teacher_id)
+            ).all()
+        )
+
+        public_problems = db.scalars(
+            select(CustomProblem).where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.visibility == "PUBLIC",
+                CustomProblem.is_published.is_(True),
+            )
+        ).all()
+
+        all_unique_learners = set()
+        total_attempts = 0
+        total_solves = 0
+        problem_items = []
+
+        for p in public_problems:
+            query = select(Submission).where(Submission.problem_id == p.id)
+            if mentee_ids:
+                query = query.where(Submission.student_id.not_in(mentee_ids))
+            subs = db.scalars(query).all()
+
+            p_attempts = len(subs)
+            p_solves = sum(1 for s in subs if s.verdict == "AC")
+            p_learners = {s.student_id for s in subs}
+
+            total_attempts += p_attempts
+            total_solves += p_solves
+            all_unique_learners.update(p_learners)
+
+            problem_items.append(
+                PublicReachProblemItem(
+                    id=p.id,
+                    title=p.title,
+                    total_attempts=p_attempts,
+                    total_solves=p_solves,
+                    unique_learners=len(p_learners),
+                )
+            )
+
+        public_quizzes = db.scalars(
+            select(Quiz).where(
+                Quiz.teacher_id == teacher_id,
+                Quiz.visibility == "PUBLIC",
+                Quiz.is_published.is_(True),
+            )
+        ).all()
+
+        quiz_items = []
+        for q in public_quizzes:
+            query = select(QuizAttempt).where(QuizAttempt.quiz_id == q.id)
+            if mentee_ids:
+                query = query.where(QuizAttempt.student_id.not_in(mentee_ids))
+            attempts = db.scalars(query).all()
+
+            q_attempts = len(attempts)
+            q_learners = {a.student_id for a in attempts}
+            all_unique_learners.update(q_learners)
+
+            quiz_items.append(
+                PublicReachQuizItem(
+                    id=q.id,
+                    title=q.title,
+                    total_attempts=q_attempts,
+                    unique_learners=len(q_learners),
+                )
+            )
+
+        return PublicReachResponse(
+            total_attempts=total_attempts,
+            total_solves=total_solves,
+            unique_learners=len(all_unique_learners),
+            problems=problem_items,
+            quizzes=quiz_items,
+        )
+
+    @classmethod
+    def get_public_reach(cls, db: Session, teacher_id: UUID) -> PublicReachResponse:
+        """
+        Compute Public Reach statistics for a faculty's PUBLIC problems and quizzes.
+        Crucial requirement: Learners who are approved mentees (StudentTeacher) are EXCLUDED
+        so that public reach strictly measures discovery by the wider AlgoVerse community.
+        """
+        # 1. Fetch mentee student IDs to exclude
+        mentee_ids = set(
+            db.scalars(
+                select(StudentTeacher.student_id).where(StudentTeacher.teacher_id == teacher_id)
+            ).all()
+        )
+
+        # 2. Public Problems authored by this teacher
+        public_problems = db.scalars(
+            select(CustomProblem).where(
+                CustomProblem.teacher_id == teacher_id,
+                CustomProblem.visibility == "PUBLIC",
+                CustomProblem.is_published.is_(True),
+            )
+        ).all()
+
+        all_unique_learners = set()
+        total_attempts = 0
+        total_solves = 0
+        problem_items = []
+
+        for p in public_problems:
+            query = select(Submission).where(Submission.problem_id == p.id)
+            if mentee_ids:
+                query = query.where(Submission.student_id.not_in(mentee_ids))
+            subs = db.scalars(query).all()
+
+            p_attempts = len(subs)
+            p_solves = sum(1 for s in subs if s.verdict == "AC")
+            p_learners = {s.student_id for s in subs}
+
+            total_attempts += p_attempts
+            total_solves += p_solves
+            all_unique_learners.update(p_learners)
+
+            problem_items.append(
+                PublicReachProblemItem(
+                    id=p.id,
+                    title=p.title,
+                    total_attempts=p_attempts,
+                    total_solves=p_solves,
+                    unique_learners=len(p_learners),
+                )
+            )
+
+        # 3. Public Quizzes authored by this teacher
+        public_quizzes = db.scalars(
+            select(Quiz).where(
+                Quiz.teacher_id == teacher_id,
+                Quiz.visibility == "PUBLIC",
+                Quiz.is_published.is_(True),
+            )
+        ).all()
+
+        quiz_items = []
+        for q in public_quizzes:
+            query = select(QuizAttempt).where(QuizAttempt.quiz_id == q.id)
+            if mentee_ids:
+                query = query.where(QuizAttempt.student_id.not_in(mentee_ids))
+            attempts = db.scalars(query).all()
+
+            q_attempts = len(attempts)
+            q_learners = {a.student_id for a in attempts}
+            all_unique_learners.update(q_learners)
+
+            quiz_items.append(
+                PublicReachQuizItem(
+                    id=q.id,
+                    title=q.title,
+                    total_attempts=q_attempts,
+                    unique_learners=len(q_learners),
+                )
+            )
+
+        return PublicReachResponse(
+            total_attempts=total_attempts,
+            total_solves=total_solves,
+            unique_learners=len(all_unique_learners),
+            problems=problem_items,
+            quizzes=quiz_items,
+        )

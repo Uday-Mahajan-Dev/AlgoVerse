@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import Depends, HTTPException
@@ -63,6 +64,25 @@ def get_current_user(
 
     if not user.is_active:
         raise NotAuthenticatedException("Account is inactive or disabled.")
+
+    if getattr(user, "status", None) == "BANNED":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Account banned: {user.ban_reason or 'Violation of platform terms.'}",
+        )
+
+    if getattr(user, "status", None) == "SUSPENDED":
+        now = datetime.now(timezone.utc)
+        if user.suspended_until and user.suspended_until <= now:
+            user.status = "ACTIVE"
+            user.suspended_until = None
+            db.commit()
+        else:
+            until_str = f" until {user.suspended_until.strftime('%Y-%m-%d %H:%M UTC')}" if user.suspended_until else ""
+            raise HTTPException(
+                status_code=403,
+                detail=f"Account suspended{until_str}: {user.suspension_reason or 'Under administrative review.'}",
+            )
 
     return user
 

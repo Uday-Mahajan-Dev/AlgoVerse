@@ -47,6 +47,13 @@ class MentorshipRequest(BaseModel):
         nullable=True,
     )
 
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -66,4 +73,10 @@ class MentorshipRequest(BaseModel):
     resolver = relationship(
         "User",
         foreign_keys=[resolved_by],
+    )
+
+    team = relationship(
+        "Team",
+        foreign_keys=[team_id],
+        back_populates="mentorship_requests",
     )

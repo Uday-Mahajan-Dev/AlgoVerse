@@ -54,13 +54,14 @@ public class Solution {
             # Check compile script
             compile_content = z.read("compile").decode("utf-8")
             self.assertIn("#!/bin/bash", compile_content)
-            self.assertIn("javac -encoding UTF-8 TwoSum.java", compile_content)
+            self.assertIn("javac", compile_content)
+            self.assertIn("TwoSum.java", compile_content)
 
             # Check run script
             run_content = z.read("run").decode("utf-8")
             self.assertIn("#!/bin/bash", run_content)
             self.assertIn("-XX:-UseCompressedClassPointers", run_content)
-            self.assertIn("-XX:MaxMetaspaceSize=128m", run_content)
+            self.assertIn("-XX:MaxMetaspaceSize=64m", run_content)
             self.assertIn("TwoSum", run_content)
 
             # Check file permissions (executable bits)

@@ -11,4 +11,34 @@ from .courses import (
     LessonCompletionResponse,
     CourseProgressResponse,
 )
-from .notification import NotificationBase, NotificationCreate, NotificationResponse, NotificationListResponse
+from .notification import NotificationBase, NotificationCreate, NotificationResponse, NotificationListResponse
+from .team import (
+    TeamCreateRequest,
+    TeamUpdateRequest,
+    TeamMemberResponse,
+    TeamAnnouncementCreate,
+    TeamAnnouncementResponse,
+    TeamListItemResponse,
+    TeamDetailResponse,
+    TeamDiscoverItemResponse,
+    TeamJoinByCodeRequest,
+    TeamJoinedItemResponse,
+)
+from .institution import (
+    UniversityCreate,
+    UniversityUpdate,
+    UniversityResponse,
+    DepartmentCreate,
+    DepartmentUpdate,
+    DepartmentResponse,
+    InstitutionCreateRequest,
+    InstitutionUpdateRequest,
+    InstitutionPublicResponse,
+    InstitutionAdminResponse,
+    SetUserInstitutionRequest,
+    VerifyCollegeEmailRequest,
+    ConfirmCollegeEmailOTPRequest,
+    MemberVerificationUpdateRequest,
+    InstitutionActionRequest,
+    InstitutionMemberResponse,
+)

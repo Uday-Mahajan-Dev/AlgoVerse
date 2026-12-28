@@ -26,6 +26,8 @@ import '../features/learning/domain/entities/execution_trace.dart';
 import '../features/learning/presentation/pages/fullscreen_visualizer_page.dart';
 import '../features/teachers/presentation/pages/teacher_catalog_page.dart';
 import '../features/teachers/presentation/pages/teacher_profile_page.dart';
+import '../features/teams/presentation/pages/student_teams_page.dart';
+import '../features/teams/presentation/pages/faculty_team_detail_page.dart';
 
 List<RouteBase> _buildRoutes() {
   return [
@@ -174,6 +176,19 @@ List<RouteBase> _buildRoutes() {
         final slug = state.pathParameters['slug'] ?? '';
         final lessonSlug = state.pathParameters['lessonSlug'] ?? '';
         return LessonViewPage(courseSlug: slug, lessonSlug: lessonSlug);
+      },
+    ),
+
+    GoRoute(
+      path: AppRoutes.teams,
+      builder: (context, state) => const StudentTeamsPage(),
+    ),
+
+    GoRoute(
+      path: '/teams/:id',
+      builder: (context, state) {
+        final teamId = state.pathParameters['id'] ?? '';
+        return FacultyTeamDetailPage(teamId: teamId);
       },
     ),
 

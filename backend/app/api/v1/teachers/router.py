@@ -23,6 +23,7 @@ from app.schemas.teacher_analytics import (
     AssignmentResponse,
     BottleneckLessonResponse,
     ConceptPerformanceResponse,
+    PublicReachResponse,
     StudentProgressResponse,
     TeacherOverviewResponse,
 )
@@ -513,6 +514,37 @@ def get_teacher_quiz_stats(
 
 
 # ============================================================
+
+@router.get(
+    "/analytics/public-reach",
+    response_model=PublicReachResponse,
+    summary="Get public reach analytics for faculty's public content",
+)
+def get_teacher_public_reach(
+    current_teacher: User = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    return TeacherAnalyticsService.get_public_reach(
+        db=db,
+        teacher_id=current_teacher.id,
+    )
+
+
+@router.get(
+    "/public-reach",
+    response_model=PublicReachResponse,
+    summary="Alias: Get public reach analytics for faculty",
+)
+def get_teacher_public_reach_alias(
+    current_teacher: User = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    return TeacherAnalyticsService.get_public_reach(
+        db=db,
+        teacher_id=current_teacher.id,
+    )
+
+
 # HOMEWORK ASSIGNMENT MANAGEMENT (TEACHER ROLE)
 # ============================================================
 
